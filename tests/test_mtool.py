@@ -117,6 +117,52 @@ class TestMtoolRequests(unittest.TestCase):
         self.assertIn("！", post.call_args_list[0].kwargs["json"]["messages"][-1]["content"])
 
     @patch("Mtool.translator.requests.Session.post")
+    def test_halfwidth_kana_changes_only_model_text(self, post):
+        source = r"\N[ﾐｶ]ｶﾞｰﾙとﾊﾟﾝＡ１！"
+        path = "img/pictures/ﾐｶ.png"
+        data = {source: "", path: ""}
+        cfg = config(use_dict=True, dict={"ｶﾞｰﾙ": "女孩", "ガール": "其他"})
+        post.return_value = reply(r"\N[ﾐｶ]女孩和面包Ａ１！")
+        self.assertEqual(main.run_data(data, cfg), 0)
+        self.assertEqual(data, {source: r"\N[ﾐｶ]女孩和面包Ａ１！", path: path})
+        post.assert_called_once()
+        prompt = post.call_args.kwargs["json"]["messages"][-1]["content"]
+        self.assertTrue(prompt.endswith(r"\N[ﾐｶ]ガールとパンＡ１！"))
+        self.assertIn("ｶﾞｰﾙ->女孩", prompt)
+        self.assertNotIn("其他", prompt)
+
+    @patch("Mtool.translator.requests.Session.post")
+    def test_halfwidth_kana_in_batch_preserves_source_keys(self, post):
+        data = {"遠景の画像ﾌｧｲﾙ名": "", "再生中BGMﾌｧｲﾙ名": ""}
+        post.return_value = reply("远景图片文件名\n正在播放的BGM文件名")
+        self.assertEqual(main.run_data(data, config(batch_size=2)), 0)
+        post.assert_called_once()
+        prompt = post.call_args.kwargs["json"]["messages"][-1]["content"]
+        self.assertTrue(prompt.endswith("遠景の画像ファイル名\n再生中BGMファイル名"))
+        self.assertEqual(data, {"遠景の画像ﾌｧｲﾙ名": "远景图片文件名", "再生中BGMﾌｧｲﾙ名": "正在播放的BGM文件名"})
+
+    @patch("Mtool.translator.requests.Session.post")
+    def test_multiline_history_is_local_and_bounded(self, post):
+        history = [("前", "之前"), ("朝", "早晨")]
+        post.side_effect = [reply("女孩"), reply("午饭"), reply("晚饭")]
+        source = "ｶﾞｰﾙ\r\n\nimg/ﾐｶ.png\r昼食\n夕食"
+        result = translate_text(source, config(context_size=2, model_type="sakura2"), history)
+        self.assertEqual(result, "女孩\r\n\nimg/ﾐｶ.png\r午饭\n晚饭")
+        self.assertEqual(history, [("前", "之前"), ("朝", "早晨")])
+        prompts = [call.kwargs["json"]["messages"] for call in post.call_args_list]
+        self.assertEqual([[m["content"] for m in p[:-1]] for p in prompts], [
+            ["前", "之前", "朝", "早晨"], ["朝", "早晨", "ガール", "女孩"], ["ガール", "女孩", "昼食", "午饭"],
+        ])
+
+    @patch("Mtool.translator.requests.Session.post")
+    def test_multiline_history_is_opt_in(self, post):
+        for size in (0, 1):
+            post.side_effect = [reply("早晨"), reply("中午")]
+            translate_text("朝\n昼", config(context_size=size))
+            prompt = post.call_args.kwargs["json"]["messages"][-1]["content"]
+            self.assertEqual("历史翻译：早晨" in prompt, bool(size))
+
+    @patch("Mtool.translator.requests.Session.post")
     def test_legacy_usage_fallback_and_explicit_stop(self, post):
         post.return_value = reply("小猫", reason=None)
         body = post.return_value.json.return_value

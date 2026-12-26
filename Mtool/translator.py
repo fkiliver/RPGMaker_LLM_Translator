@@ -2,6 +2,8 @@
 
 import re
 import time
+import unicodedata
+from collections import deque
 
 import requests
 
@@ -24,6 +26,7 @@ _CONTROLS = re.compile(
     r"\\(?:[a-zA-Z]+(?:\[[^\]\r\n]*\]|<[^>\r\n]*>)?|[{}\\$.|<>^!])"
     r"|\$(?:\{dat\[\d+\]\}|dat\[\d+\])|%\d+"
 )
+_CONTROL_OR_KANA = re.compile(_CONTROLS.pattern + r"|(?P<kana>[\uff66-\uff9f]+)")
 _GAL_SYSTEM = (
     "你是一个视觉小说翻译模型，可以通顺地使用给定的术语表以指定的风格将日文翻译成简体中文，"
     "并联系上下文正确使用人称代词，注意不要混淆使役态和被动态的主语和宾语，"
@@ -38,6 +41,17 @@ _SIMPLE_PROMPT = "将下面的日文文本翻译成中文："
 
 def needs_translation(text):
     return any(_JAPANESE.search(line) and not _RESOURCE.search(line.strip()) for line in text.splitlines())
+
+
+def _model_text(text):
+    # Normalize kana runs together so voiced marks compose, without folding game syntax.
+    def convert(match):
+        return unicodedata.normalize("NFKC", match["kana"]) if match["kana"] else match[0]
+
+    return "".join(
+        line if _RESOURCE.search(line.strip()) else _CONTROL_OR_KANA.sub(convert, line)
+        for line in text.splitlines(keepends=True)
+    )
 
 
 def _glossary(config, text):
@@ -78,12 +92,12 @@ def make_request(text, config, history=()):
             }.get(version, _SAKURA_SYSTEM)
             messages.append({"role": "system", "content": system})
         for src, dst in history:
-            messages.append({"role": "user", "content": src})
+            messages.append({"role": "user", "content": _model_text(src)})
             messages.append({"role": "assistant", "content": dst})
         user = _SIMPLE_PROMPT
         if glossary and version != "0.8":
             user = "根据以下术语表（可以为空）：\n" + glossary + "\n将下面的日文文本根据对应关系和备注翻译成中文："
-    messages.append({"role": "user", "content": user + text})
+    messages.append({"role": "user", "content": user + _model_text(text)})
     return {
         "model": config["model"], "messages": messages, "temperature": temperature,
         "top_p": top_p, "max_tokens": config["max_tokens"], "stream": False,
@@ -162,12 +176,16 @@ def _request(lines, config, history, api_idx, cancelled):
 
 
 def translate_text(text, config, history=(), api_idx=0, cancelled=lambda: False):
+    context = deque(history, maxlen=config["context_size"])
+
     # Never return a partially translated entry when a single line fails.
     def translate_line(match):
         line = match.group()
         if not needs_translation(line):
             return line
-        return _request([line], config, history, api_idx, cancelled)[0]
+        translated = _request([line], config, context, api_idx, cancelled)[0]
+        context.append((line, translated))
+        return translated
 
     return re.sub(r"[^\r\n]+", translate_line, text)
 
