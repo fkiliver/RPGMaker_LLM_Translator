@@ -28,7 +28,9 @@ jobs:
           cache-dependency-path: "**/requirements.txt"
       - name: Install HTTP backends and workbench
         run: python -m pip install -r tests/requirements.txt
-      - name: Check browser script
-        run: node --check web/app.js
+      - name: Check workbench scripts and review rules
+        run: |
+          node --check web/app.js
+          node --test tests/review.test.js
       - name: Run offline tests
         run: python -X utf8 -m unittest discover -s tests -v

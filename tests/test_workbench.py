@@ -31,6 +31,7 @@ class WorkbenchAssetsTests(unittest.TestCase):
             self.assertIn('href="/style.css"', home.text)
             self.assertIn('src="/app.js"', home.text)
             read("/app.js", "text/javascript")
+            read("/review.js", "text/javascript")
             css = read("/style.css", "text/css")
             images = set(re.findall(r"""url\(\s*['"]?([^'")\s]+)['"]?\s*\)""", css.text))
             images = {urljoin("/style.css", src) for src in images if not src.startswith(("data:", "#"))}
@@ -163,11 +164,30 @@ class WorkbenchTests(unittest.TestCase):
         self.assertTrue(self.model.started.wait(5))
         self.assertEqual(self.client.post("/api/jobs", json=payload).status_code, 409)
         self.assertEqual(self.client.get(task + "/result").status_code, 409)
+        self.assertEqual(self.client.get(task + "/checkpoint").json(), payload["data"])
         self.assertEqual(self.client.post(task + "/stop", json={}).json()["status"], "stopping")
         self.model.resume.set()
         self.assertEqual(self.wait_for_result(task)["status"], "stopped")
         self.assertEqual(len(self.model.received), 1)
         self.assertIsNone(self.client.get(task + "/result").json()["まだ"])
+        self.assertEqual(self.client.get(task + "/checkpoint").json(), {"こんにちは":"你好", "まだ":None})
+
+    def test_checkpoint_contains_full_document_and_no_settings(self):
+        data = {f"台詞{i}": "" for i in range(20)}
+        data.update({"人工": "校对结果", "これは": None})
+        job = workbench.Job(data)
+        for i in range(15):
+            job.result(f"台詞{i}", f"译文{i}")
+        workbench.current = job
+        path = f"/api/jobs/{job.id}/checkpoint"
+        expected = {**data, **{f"台詞{i}": f"译文{i}" for i in range(15)}}
+        self.assertEqual(len(job.snapshot()["recent"]), 10)
+        self.assertEqual(self.client.get(path).json(), expected)
+        self.assertEqual(self.client.get(path.replace(job.id, "stale")).status_code, 404)
+        copy = job.checkpoint()
+        job.result("これは", "这是")
+        self.assertIsNone(copy["これは"])
+        self.assertEqual(self.client.get(path).json()["これは"], "这是")
 
     def test_bridge_preserves_existing_server(self):
         workbench.bridge.port = self.model.server_port

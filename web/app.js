@@ -3,7 +3,8 @@ const $ = id => document.getElementById(id);
 const form = $('config');
 const field = name => form.elements.namedItem(name);
 const show = (id, visible) => $(id).hidden = !visible;
-const message = text => {
+const message = (text,success=false) => {
+  $('notice').classList.toggle('success',success);
   $('notice').textContent = text;
   show('notice', !!text);
 };
@@ -107,6 +108,7 @@ form.onsubmit = async event => {
     try {
       config = readSettings();
       showModel();
+      if (data && !busy) { refreshChecks(); render(); }
       $('dialog').close();
       message(busy || bridgeRunning ? '设置已更新，将在下次启动任务或服务时生效。' : '');
     } catch (error) { $('problem').textContent = error.message; }
@@ -126,7 +128,57 @@ form.onsubmit = async event => {
 let data = null, filename = '', keys = [], page = 0, job = null, timer;
 let bridgeView = false, busy = false, dirty = false, bridgeRunning = false, partial = false;
 const pageSize = 30;
-const ready = key => data[key]?.trim() && data[key] !== key;
+let inspect, issues = new Map(), counts, lastReuse = null;
+const quickFilters = [...document.querySelectorAll('[data-filter]')];
+
+function recheck(key) {
+  const prev = issues.get(key);
+  if (prev) {
+    counts[prev.state]--;
+    if (prev.flags.length) counts.review--;
+  }
+  const item = inspect(key,data[key]);
+  counts[item.state]++;
+  if (item.flags.length) counts.review++;
+  issues.set(key,item);
+  return item;
+}
+
+function refreshChecks() {
+  inspect = Review.checker(config.dict);
+  issues = new Map();
+  counts = {todo:0,ready:0,skip:0,review:0};
+  for (const key of keys) recheck(key);
+}
+
+function showChecks() {
+  if (busy || !data || !counts) return;
+  for (const btn of quickFilters) {
+    const name = btn.dataset.filter;
+    btn.querySelector('b').textContent = counts[name];
+    btn.setAttribute('aria-pressed',$('filter').value === name);
+  }
+  $('report').disabled = !counts.review;
+  $('run').disabled = partial || !counts.todo;
+  $('run').title = counts.todo ? '翻译全部待译项，筛选不影响范围' : '当前没有需要批量翻译的条目';
+}
+for (const btn of quickFilters) btn.onclick = () => {
+  const filter = $('filter');
+  filter.value = filter.value === btn.dataset.filter ? 'all' : btn.dataset.filter;
+  filter.onchange();
+};
+
+function reasons(item) {
+  return item.flags.map(f => f === 'term' ? item.term.join(' → ') : Review.labels[f]);
+}
+function badges(node,item) {
+  node.replaceChildren();
+  for (const text of reasons(item)) {
+    const badge = document.createElement('small');
+    badge.textContent = text;
+    node.append(badge);
+  }
+}
 function layout() {
   show('hero', !bridgeView && !data);
   show('project', !bridgeView && !!data);
@@ -137,6 +189,13 @@ function layout() {
   show('empty', !data);
   show('table', !!data);
   show('tools', !!data);
+  show('quality', !!data && !busy);
+  show('memoryNote', !!lastReuse && !bridgeView && !busy);
+  show('reuse', !busy && !partial);
+  show('export', !busy);
+  show('checkpoint', busy);
+  $('checkpoint').disabled = !job;
+  $('filter').disabled = busy;
   show('run', !busy);
   $('run').disabled = partial;
   show('stop', busy);
@@ -147,15 +206,20 @@ function layout() {
   $('title').textContent = filename;
   $('count').textContent = keys.length;
   if (data) $('summary').textContent = partial ? '当前仅为最近的译文片段，不能作为完整文件回注' :
-    busy ? '翻译进行中，结束后可编辑和导出' : '直接编辑译文，导出时保留原文和未完成项';
+    busy ? '保存进度可下载包含全部原文的副本，不会中断翻译' : '直接编辑译文，批量翻译会处理所有待译项';
+  showChecks();
 }
 function render() {
   if (!data) return;
+  showChecks();
   const search = $('search').value.toLowerCase();
   const filter = $('filter').value;
   const indices = [];
   keys.forEach((key,i) => {
-    if (filter !== 'all' && (filter === 'ready') !== !!ready(key)) return;
+    if (!busy && filter !== 'all') {
+      const item = issues.get(key);
+      if (filter === 'review' ? !item.flags.length : item.state !== filter && !item.flags.includes(filter)) return;
+    }
     if (!search || key.toLowerCase().includes(search) || data[key]?.toLowerCase().includes(search)) indices.push(i);
   });
   page = Math.min(page,Math.max(0, Math.ceil(indices.length / pageSize)-1));
@@ -169,18 +233,31 @@ function render() {
     const number = document.createElement('span'), source = document.createElement('span');
     number.textContent = index + 1;
     source.textContent = key;
+    const cell = document.createElement('div'), flags = document.createElement('div');
+    cell.className = 'translation';
+    flags.className = 'flags';
     const translated = document.createElement('textarea');
     translated.setAttribute('aria-label','第 ' + (index+1) + ' 条译文');
     translated.rows = 1;
-    translated.placeholder = '待译';
+    const item = busy ? null : issues.get(key);
+    translated.placeholder = item?.state === 'skip' ? '原样保留' : '待译';
     translated.readOnly = busy;
     translated.value = data[key] ?? '';
     translated.oninput = () => {
-      const newline = key.match(/\r\n|\n|\r/)?.[0] || '\n';
-      data[key] = translated.value.replace(/\n/g, newline);
+      data[key] = Review.restoreLines(key,translated.value);
       dirty = true;
+      badges(flags,recheck(key));
+      showChecks();
     };
-    row.append(number,source,translated);
+    if (item) badges(flags,item);
+    cell.append(translated,flags);
+    const action = document.createElement('button');
+    action.className = 'text redo';
+    action.disabled = busy || partial || item?.state === 'skip';
+    action.textContent = item?.state === 'skip' ? '跳过' : '重译';
+    action.setAttribute('aria-label','重译第 ' + (index+1) + ' 条');
+    action.onclick = () => compare(index);
+    row.append(number,source,cell,action);
     rows.append(row);
   }
   $('range').textContent = indices.length ? (start+1) + ' – ' + Math.min(start+pageSize, indices.length) + '  /  ' + indices.length + ' 条' : '没有匹配的文本';
@@ -192,23 +269,27 @@ $('next').onclick = () => { page++; render(); };
 $('filter').onchange = $('search').oninput = () => { page = 0; render(); };
 function load(map,name) {
   if (busy) throw Error('请先停止当前任务。');
-  if (!Object.keys(map).length || Object.values(map).some(v => v !== null && typeof v !== 'string'))
-    throw Error('请导入非空 MTool JSON，译文应为字符串或 null。');
   if (dirty && !confirm('当前修改还没有导出。确定要换文件吗？')) return;
   filename = name;
   data = map;
   keys = Object.keys(map);
-  page = 0; job = null; dirty = false; partial = false;
+  page = 0; job = null; dirty = false; partial = false; lastReuse = null;
+  refreshChecks();
   $('filter').value = 'all';
   $('search').value = '';
   layout(); render();
 }
-const openFile = guard(async file => {
-  if (!file) return;
+async function readMap(file) {
   let raw;
   try { raw = new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()); }
   catch { throw Error('文件读取失败，请将 MTool JSON 另存为 UTF-8 编码后再试。'); }
-  load(parseMap(raw),file.name);
+  const map = parseMap(raw);
+  if (!Object.keys(map).length || Object.values(map).some(v => v !== null && typeof v !== 'string'))
+    throw Error('请导入非空 MTool JSON，译文应为字符串或 null。');
+  return map;
+}
+const openFile = guard(async file => {
+  if (file) load(await readMap(file),file.name);
 });
 $('open').onclick = $('replace').onclick = () => $('file').click();
 $('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
@@ -217,7 +298,7 @@ window.ondragleave = e => { if (!e.relatedTarget) document.body.classList.remove
 window.ondrop = e => {
   e.preventDefault();
   document.body.classList.remove('drag');
-  if (!bridgeView && !$('dialog').open) openFile(e.dataTransfer.files[0]);
+  if (!bridgeView && !document.querySelector('dialog[open]')) openFile(e.dataTransfer.files[0]);
 };
 $('demo').onclick = guard(() => load({
   '「おはよう、勇者さん！」':'「早上好，勇者！」','北の森に行ってみよう。':'','\\C[2]薬草\\C[0]を手に入れた！':'',
@@ -231,10 +312,159 @@ function download(name, value) {
   setTimeout(() => URL.revokeObjectURL(link.href),10000);
 }
 $('export').onclick = () => {
+  if (counts.review && !confirm('仍有 ' + counts.review + ' 条需复核。要保留当前译文并导出吗？')) return;
   download(filename.replace(/\.json$/i,'') + '.translated.json',data);
   dirty = false;
 };
+$('checkpoint').onclick = guard(async () => {
+  const id = job.id, name = filename.replace(/\.json$/i,'');
+  const snapshot = await api('jobs/' + id + '/checkpoint');
+  download(name + '.progress.json',snapshot);
+  message('已导出本次进度。重新导入该 JSON 即可继续。',true);
+});
+$('report').onclick = () => {
+  const rows = [];
+  keys.forEach((source,i) => {
+    const item = issues.get(source);
+    if (item.flags.length) rows.push({line:i+1,source,translation:data[source],issues:reasons(item)});
+  });
+  download(filename.replace(/\.json$/i,'') + '.review.json',{file:filename,rows});
+};
 window.onbeforeunload = e => { if (dirty && !busy) { e.preventDefault(); e.returnValue = true; } };
+
+// A memory file is untrusted input. Only copy reviewed values into existing keys.
+let memory, memoryPage;
+const memorySize = 6;
+$('reuse').onclick = () => $('memoryFile').click();
+$('memoryFile').onchange = guard(async event => {
+  const file = event.target.files[0], destination = data;
+  event.target.value = '';
+  if (!file) return;
+  const previous = await readMap(file);
+  if (busy || partial || destination !== data || document.querySelector('dialog[open]')) return;
+  memory = Review.memory(data,previous);
+  memory.selected = new Set(memory.entries);
+  memoryPage = 0;
+  $('memoryName').textContent = '旧译文件 · ' + file.name;
+  $('reuseStats').replaceChildren();
+  for (const [name,value] of [['可复用',memory.entries.length],['保留现译',memory.existing],
+    ['未匹配',memory.missing],['风险拦截',memory.blocked]]) {
+    const cell = document.createElement('span'), b = document.createElement('b');
+    b.textContent = value;
+    cell.append(b,name);
+    $('reuseStats').append(cell);
+  }
+  $('reuseDetails').textContent = '仅填入原文完全一致的待译项。已保留 ' + memory.conflict +
+    ' 条冲突的现译，跳过 ' + memory.skipped + ' 条路径或非日文。控制符、换行或输出异常的旧译不会写入。';
+  renderMemory();
+  $('memoryDialog').showModal();
+});
+function selectedCount() {
+  $('confirmMemory').textContent = '应用 ' + memory.selected.size + ' 条旧译';
+  $('confirmMemory').disabled = !memory.selected.size;
+  $('selectMemory').textContent = memory.selected.size === memory.entries.length ? '取消全选' : '全部选中';
+  $('selectMemory').disabled = !memory.entries.length;
+}
+function renderMemory() {
+  const start = memoryPage * memorySize, total = memory.entries.length;
+  const rows = $('candidates');
+  rows.replaceChildren();
+  for (const entry of memory.entries.slice(start,start+memorySize)) {
+    const label = document.createElement('label'), box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = memory.selected.has(entry);
+    box.onchange = () => {
+      if (box.checked) memory.selected.add(entry);
+      else memory.selected.delete(entry);
+      selectedCount();
+    };
+    label.append(box);
+    for (const text of [entry.source,entry.after]) {
+      const cell = document.createElement('span');
+      cell.textContent = text;
+      label.append(cell);
+    }
+    rows.append(label);
+  }
+  rows.scrollTop = 0;
+  $('older').disabled = !memoryPage;
+  $('newer').disabled = start + memorySize >= total;
+  $('reusePage').textContent = total ? (start+1) + ' – ' + Math.min(total,start+memorySize) + ' / ' + total : '没有可复用的旧译';
+  selectedCount();
+}
+$('older').onclick = () => { memoryPage--; renderMemory(); };
+$('newer').onclick = () => { memoryPage++; renderMemory(); };
+$('selectMemory').onclick = () => {
+  memory.selected = new Set(memory.selected.size === memory.entries.length ? [] : memory.entries);
+  renderMemory();
+};
+$('closeMemory').onclick = () => $('memoryDialog').close();
+$('memoryDialog').onclose = () => { memory = null; $('candidates').replaceChildren(); };
+$('confirmMemory').onclick = () => {
+  lastReuse = [...memory.selected];
+  const changed = Review.apply(data,lastReuse);
+  $('memoryDialog').close();
+  $('memorySummary').textContent = '已复用 ' + changed + ' 条旧译。再次复用或开始翻译前可以撤销。';
+  dirty = true;
+  $('filter').value = 'all';
+  refreshChecks(); layout(); render();
+};
+$('undoReuse').onclick = () => {
+  const changed = Review.apply(data,lastReuse,true);
+  lastReuse = null;
+  dirty = true;
+  refreshChecks(); layout(); render();
+  message('已撤销 ' + changed + ' 条复用结果，保留了后续手工修改。',true);
+};
+
+let candidate;
+function compare(index) {
+  const source = keys[index];
+  candidate = {source};
+  $('compareHeading').textContent = '重译第 ' + (index+1) + ' 条';
+  $('redoSource').textContent = source;
+  $('redoBefore').textContent = data[source] || '待译';
+  $('redoAfter').value = '';
+  $('redoAfter').readOnly = false;
+  $('requestRedo').disabled = false;
+  $('redoNote').textContent = '请求时仅发送本条原文和配置的术语，不带上文。采用前会保留现有译文。';
+  $('acceptRedo').disabled = true;
+  $('compareDialog').showModal();
+}
+function validateCandidate() {
+  const value = Review.restoreLines(candidate.source,$('redoAfter').value);
+  const item = inspect(candidate.source,value);
+  $('acceptRedo').disabled = !value.trim() || Review.unsafe(item.flags);
+  $('redoNote').textContent = reasons(item).join(' · ') || '确认无误后再采用。';
+}
+$('redoAfter').oninput = validateCandidate;
+$('closeCompare').onclick = () => $('compareDialog').close();
+$('compareDialog').onclose = () => { candidate = null; };
+$('requestRedo').onclick = async () => {
+  const current = candidate;
+  $('requestRedo').disabled = $('acceptRedo').disabled = $('redoAfter').readOnly = true;
+  $('redoNote').textContent = '正在请求模型…';
+  try {
+    const result = await api('test',{config,text:current.source});
+    if (candidate !== current) return;
+    $('redoAfter').value = result.translation;
+    validateCandidate();
+  } catch (error) {
+    if (candidate === current) {
+      validateCandidate();
+      $('redoNote').textContent = error.message;
+    }
+  } finally {
+    if (candidate === current) $('requestRedo').disabled = $('redoAfter').readOnly = false;
+  }
+};
+$('acceptRedo').onclick = () => {
+  const {source} = candidate;
+  data[source] = Review.restoreLines(source,$('redoAfter').value);
+  dirty = true;
+  recheck(source); render();
+  $('compareDialog').close();
+};
 
 function displayProgress(state) {
   const status = {running:'翻译中',stopping:'正在等待已发送的请求完成',stopped:'已停止',done:'处理完成',error:'处理异常'};
@@ -264,6 +494,7 @@ async function sync(state) {
       partial = false;
       busy = false;
       dirty = true;
+      refreshChecks();
       layout(); render();
       return;
     }
@@ -277,6 +508,7 @@ function retry(id,error) {
     job = null;
     dirty = true;
     if (partial) filename = '仅部分译文.json';
+    refreshChecks();
     layout(); render();
     message('任务已失效，已保留本页收到的内容。请先导出副本，再重新导入原文件核对。');
     return;
@@ -293,8 +525,13 @@ async function poll(id) {
 $('run').onclick = guard(async () => {
   busy = true;
   job = null;
+  $('filter').value = 'all';
   layout(); render();
-  try { await sync(await api('jobs',{config,data})); }
+  try {
+    const state = await api('jobs',{config,data});
+    lastReuse = null;
+    await sync(state);
+  }
   catch (error) { busy = false; layout(); render(); throw error; }
 });
 $('stop').onclick = guard(async () => {

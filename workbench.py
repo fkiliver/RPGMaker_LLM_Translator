@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent
 HOST = "127.0.0.1"
 PORT = 1510
 BRIDGE_PORT = 1500
-ASSETS = {"index.html": "text/html", "app.js": "text/javascript",
+ASSETS = {"index.html": "text/html", "app.js": "text/javascript", "review.js": "text/javascript",
           "style.css": "text/css", "art.png": "image/png"}
 
 
@@ -122,22 +122,31 @@ class Job:
 
     def result(self, source, translation):
         with self.lock:
+            self.data[source] = translation
             self.recent.append({"source": source, "translation": translation})
+
+    def checkpoint(self):
+        # Copy only the mapping. Values are immutable strings or None.
+        with self.lock:
+            return self.data.copy()
 
     def error(self, line, message):
         with self.lock:
             self.errors.append({"line": line, "message": message})
 
     def run(self, config):
-        # 不把配置保存到任务上。已完成的行由 MTool 的协调线程直接写回 data。
+        # Never publish a partially written document. Include skipped rows when the runner exits.
+        working = self.data.copy()
         try:
-            run_data(self.data, config, on_progress=self.progress, cancelled=self.stop.is_set,
+            run_data(working, config, on_progress=self.progress, cancelled=self.stop.is_set,
                      on_result=self.result, on_error=self.error)
         except Exception:
             with self.lock:
+                self.data = working
                 self.status = "error"
         else:
             with self.lock:
+                self.data = working
                 self.status = "stopped" if self.stop.is_set() else "done"
 
 
@@ -333,6 +342,12 @@ def result(job_id: str):
     return JSONResponse(job.data)
 
 
+@app.get("/api/jobs/{job_id}/checkpoint")
+def checkpoint(job_id: str):
+    """A complete, resumable MTool map, including untranslated keys. Never contains settings."""
+    return JSONResponse(lookup(job_id).checkpoint())
+
+
 @app.get("/api/bridge")
 def bridge_status():
     return bridge.status()
@@ -362,6 +377,7 @@ def asset(name: str):
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()
     parser = argparse.ArgumentParser(description="RPGMaker 翻译工作台")
     parser.add_argument("--no-browser", action="store_true", help="启动后不打开浏览器")
     args = parser.parse_args()

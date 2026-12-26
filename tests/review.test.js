@@ -1,0 +1,77 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const review = require('../web/review.js');
+
+test('reuse exact keys, preserve manual edits, require translated safe candidates', () => {
+  const current = {'猫だ':'', '犬だ':'犬犬', '鳥だ':null, '朝だ':'朝だ', '犬だ！':'', 'img/猫.png':'', 'BGM':'', '海だ':''};
+  const old = {'猫だ':'小猫', '犬だ':'小狗', '鳥だ':'小鸟', '朝だ':'早晨', '犬だ!':'狗！', 'img/猫.png':'img/貓.png', '海だ':'海だ', '古い':'已删除'};
+  const before = {...current};
+  const plan = review.memory(current,old);
+  assert.deepEqual(current,before);
+  assert.deepEqual(plan.entries.map(i => i.source),['猫だ','鳥だ','朝だ']);
+  assert.equal(plan.conflict,1);
+  assert.equal(plan.existing,1);
+  assert.equal(plan.skipped,2);
+  assert.equal(plan.missing,2);
+  assert.equal(review.apply(current,plan.entries),3);
+  current['猫だ']='手工改过';
+  assert.equal(review.apply(current,plan.entries,true),2);
+  assert.deepEqual(current,{...before,'猫だ':'手工改过'});
+});
+
+test('reject corrupted resources, reordered controls and invalid results, keep safe mixed line endings', () => {
+  const old = {
+    '猫\n犬':'猫狗', '朝\n\n夜':'早\n啊\n晚', '犬\nimg/朝.png':'狗\nimg/早.png',
+    '天気':'<think>天气', '素敵':'很棒\0', '\\C[1]花\\C[0]':'\\C[2]花\\C[0]',
+    '朝%1%2':'早%2%1','敵{0}':'敌人', '「花」\r\n風\r月\n雪':'「鲜花」\n风\n月\n雪'
+  };
+  const current = Object.fromEntries(Object.keys(old).map(s => [s,null]));
+  const plan = review.memory(current,old);
+  assert.equal(plan.blocked,8);
+  assert.equal(plan.entries.length,1);
+  assert.equal(plan.entries[0].after,'「鲜花」\r\n风\r月\n雪');
+  assert.deepEqual(review.structure('猫\r\n犬','猫\n狗'),['lines']);
+  assert.equal(review.restoreLines('甲\r\n乙\n丙','一\n二\n三\n四'),'一\r\n二\n三\r\n四');
+});
+
+test('check placeholders per line, including tags and Translator++ markers', () => {
+  for (const token of ['\\N[1]','\\!','\\V<foo>','${dat[1]}','$dat[1]','%1','{2:N1}','<color=#fff>','</color>']) {
+    const s = '森' + token + '\n夜';
+    assert.deepEqual(review.structure(s,'森林' + token + '\n夜晚'),[]);
+    assert.deepEqual(review.structure(s,'森林\n夜晚' + token),['control']);
+  }
+});
+
+test('glossary and remaining kana produce hints, not destructive fixes', () => {
+  const check = review.checker({'星乃':['星野','角色'],'薬草':'草药'});
+  const item = check('星乃が薬草を拾った','星乃拿到了薬草です');
+  assert.equal(item.state,'ready');
+  assert.deepEqual(item.flags,['kana','term']);
+  assert.deepEqual(item.term,['星乃','星野']);
+  assert.equal(review.unsafe(item.flags),false);
+  assert.deepEqual(check('薬草','草药').flags,[]);
+  assert.deepEqual(check('「猫」','「ﾈｺ」').flags,['kana']);
+  assert.deepEqual(check('花\nimg/か.png','鲜花\nimg/か.png').flags,[]);
+  assert.deepEqual(check('猫\\N[ミカ]','小猫\\N[ミカ]').flags,[]);
+});
+
+test('skips do not count as pending even when a path contains kana', () => {
+  const check = review.checker({});
+  assert.equal(check('audio/bgm/森.ogg',null).state,'skip');
+  assert.equal(check('img/あ.png','img/啊.png').flags[0],'path');
+  assert.equal(check('123','').state,'skip');
+  assert.equal(check('朝','朝').state,'todo');
+  assert.equal(check('明日','   ').state,'todo');
+  assert.equal(check('ﾊﾟﾝ',null).state,'todo');
+  assert.equal(check('明日\npictures/あ.png',null).state,'todo');
+});
+
+test('new and deleted keys never leak into an update, and the second import is idempotent', () => {
+  const current = JSON.parse('{"勇者":"","__proto__":"","toString":null}');
+  const previous = JSON.parse('{"勇者":"勇士","古い":"删除","__proto__":"x"}');
+  assert.equal(review.apply(current,review.memory(current,previous).entries),1);
+  assert.equal(review.memory(current,previous).entries.length,0);
+  assert.equal(current.__proto__,'');
+  assert(!Object.hasOwn(current,'古い'));
+});
