@@ -2,7 +2,7 @@ param(
     [string]$Python = "python",
     [string]$Output = (Join-Path $PSScriptRoot "..\dist"),
     [ValidatePattern('^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$')]
-    [string]$Version = "0.6.0"
+    [string]$Version = "0.6.1"
 )
 
 # Run in a clean Windows x64 environment with requirements.txt and PyInstaller installed.

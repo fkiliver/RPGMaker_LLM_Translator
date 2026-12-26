@@ -134,12 +134,13 @@ class TestMtoolRequests(unittest.TestCase):
         path = "img/pictures/ﾐｶ.png"
         data = {source: "", path: ""}
         cfg = config(use_dict=True, dict={"ｶﾞｰﾙ": "女孩", "ガール": "其他"})
-        post.return_value = reply(r"\N[ﾐｶ]女孩和面包Ａ１！")
+        post.return_value = reply("控制符【1】女孩和面包Ａ１！")
         self.assertEqual(main.run_data(data, cfg), 0)
         self.assertEqual(data, {source: r"\N[ﾐｶ]女孩和面包Ａ１！", path: path})
         post.assert_called_once()
         prompt = post.call_args.kwargs["json"]["messages"][-1]["content"]
-        self.assertTrue(prompt.endswith(r"\N[ﾐｶ]ガールとパンＡ１！"))
+        self.assertTrue(prompt.endswith("控制符【1】ガールとパンＡ１！"))
+        self.assertNotIn("ﾐｶ", prompt)
         self.assertIn("ｶﾞｰﾙ->女孩", prompt)
         self.assertNotIn("其他", prompt)
 

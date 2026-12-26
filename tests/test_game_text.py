@@ -81,6 +81,43 @@ class TextTests(unittest.TestCase):
         self.assertEqual(terms.prompt("\\N[星乃]と<link=\"鍵\">星</link>"),"星->小星")
         self.assertIn("鍵->钥匙", terms.prompt("海",True))
 
+    def test_control_arguments_are_not_display_text(self):
+        for code in (r"\N<係員>", r"\N[ﾐｶ]", r"\FX(受付)", "￥N<商人>", "\x1bN<村長>",
+                     r"\FX[\N<係員>]", "<link=注文>"):
+            with self.subTest(code=code):
+                plan = Protection(code + "出発！", Glossary())
+                self.assertEqual(plan.masked, "控制符【1】出発！")
+                self.assertEqual(plan.restore("控制符【1】出发！"), code + "出发！")
+        plain = r"\C[2]\N[1]出発！\C[0]"
+        self.assertEqual(Protection(plain, Glossary()).masked, plain)
+
+    @patch("Mtool.translator.requests.Session.post")
+    def test_speaker_and_variable_are_hidden_in_source_and_history(self, post):
+        prefix = r"\N<係員>\V[40]"
+        data = {prefix + "のレベルが上がった！": "", "「次は？」": ""}
+        post.side_effect = [reply("控制符【1】控制符【2】的等级提升了！"), reply("「接下来呢？」")]
+        cfg = config(model_type="sakura2", context_size=3, context_mode="smart")
+        self.assertEqual(main.run_data(data, cfg), 0)
+        self.assertEqual(list(data.values()), [prefix + "的等级提升了！", "「接下来呢？」"])
+        self.assertNotIn("係員", repr(post.call_args_list))
+        first, second = [c.kwargs["json"]["messages"] for c in post.call_args_list]
+        self.assertTrue(first[-1]["content"].endswith("控制符【1】控制符【2】のレベルが上がった！"))
+        self.assertEqual([m["content"] for m in second[:-1]], ["のレベルが上がった！", "的等级提升了！"])
+
+    @patch("Mtool.translator.requests.Session.post")
+    def test_control_batch_numbering_and_rejection(self, post):
+        data = {r"\N<係員>こんにちは！": "", r"\N<村長>さようなら！": ""}
+        post.return_value = reply("控制符【1】你好！\n控制符【2】再见！")
+        self.assertEqual(main.run_data(data, config(batch_size=2)), 0)
+        self.assertEqual(list(data.values()), [r"\N<係員>你好！", r"\N<村長>再见！"])
+        post.assert_called_once()
+        self.assertNotIn("係員", repr(post.call_args_list))
+        self.assertNotIn("村長", repr(post.call_args_list))
+        for bad in (r"\N<工作人员>你好！", "你好！", "控制符【1】控制符【1】你好！"):
+            post.return_value = reply(bad)
+            with self.subTest(bad=bad), self.assertRaises(translator.InvalidOutput):
+                translator.translate_text(r"\N<係員>こんにちは！", config())
+
     def test_invalid_lock_never_injects_controls_or_line_breaks(self):
         for value in [["\\C[2]星","女","lock"],["星","女","LOCK"],["星","備考\n换行"],
                       ["`call()`","","lock"],["星","","lock","extra"],"",[]]:
