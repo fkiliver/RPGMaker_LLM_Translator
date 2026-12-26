@@ -67,6 +67,22 @@ test('skips do not count as pending even when a path contains kana', () => {
   assert.equal(check('明日\npictures/あ.png',null).state,'todo');
 });
 
+test('resume confirmed identical translations without changing the game JSON or the pending rows', () => {
+  const data = JSON.parse('{"魔法":"魔法","朝だ":"朝だ","猫":null,"format":"key","__proto__":""}');
+  const saved = review.progress(data,new Set(['魔法']));
+  const doc = review.openProgress(JSON.parse(JSON.stringify(saved)));
+  assert.deepEqual({...doc.data},data);
+  assert.deepEqual([...doc.identical],['魔法']);
+  const check = review.checker({});
+  assert.equal(check('魔法','魔法').state,'todo');
+  assert.equal(check('魔法','魔法',true).state,'ready');
+  assert.equal(check('朝だ','朝だ',true).flags[0],'kana');
+  assert.equal(review.memory(data,{'魔法':'法术'},doc.identical).entries.length,0);
+  assert.equal(review.openProgress({format:saved.format,rows:'string'}),null);
+  for (const rows of [[],[['猫','狗',true]],[['犬',null,false],['犬','一',false]],[['猫',null,0]]])
+    assert.throws(()=>review.openProgress({...saved,rows}));
+});
+
 test('new and deleted keys never leak into an update, and the second import is idempotent', () => {
   const current = JSON.parse('{"勇者":"","__proto__":"","toString":null}');
   const previous = JSON.parse('{"勇者":"勇士","古い":"删除","__proto__":"x"}');

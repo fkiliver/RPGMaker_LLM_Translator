@@ -217,9 +217,13 @@ def run_task(path, config, **callbacks):
     return _run(TaskFile(path), config, **callbacks)
 
 
-def run_data(data, config, **callbacks):
+def run_data(data, config, *, identical=(), **callbacks):
     """Translate a source -> target dict in place, without file I/O."""
-    return _run(Rows(data), config, **callbacks)
+    rows = Rows(data)
+    confirmed = set(identical)
+    rows.identical.update(i for i, source in enumerate(rows.sources)
+                          if source in confirmed and rows.targets[i] == source)
+    return _run(rows, config, **callbacks)
 
 
 def main(dev=False):

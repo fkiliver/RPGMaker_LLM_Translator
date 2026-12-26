@@ -169,6 +169,7 @@ form.onsubmit = async event => {
 };
 
 let data = null, filename = '', keys = [], page = 0, job = null, timer;
+let identical = new Set();
 let bridgeView = false, busy = false, dirty = false, bridgeRunning = false, partial = false;
 const pageSize = 30;
 let inspect, issues = new Map(), counts, lastReuse = null;
@@ -180,7 +181,7 @@ function recheck(key) {
     counts[prev.state]--;
     if (prev.flags.length) counts.review--;
   }
-  const item = inspect(key,data[key]);
+  const item = inspect(key,data[key],identical.has(key));
   counts[item.state]++;
   if (item.flags.length) counts.review++;
   issues.set(key,item);
@@ -216,6 +217,12 @@ function reasons(item) {
 }
 function badges(node,item) {
   node.replaceChildren();
+  if (item.identical) {
+    const badge = document.createElement('small');
+    badge.className = 'same';
+    badge.textContent = '已保留原文';
+    node.append(badge);
+  }
   for (const text of reasons(item)) {
     const badge = document.createElement('small');
     badge.textContent = text;
@@ -237,6 +244,7 @@ function layout() {
   show('reuse', !busy && !partial);
   show('export', !busy);
   show('checkpoint', busy);
+  show('saveProgress',!partial && !busy);
   $('checkpoint').disabled = !job;
   $('filter').disabled = busy;
   show('run', !busy);
@@ -249,7 +257,7 @@ function layout() {
   $('title').textContent = filename;
   $('count').textContent = keys.length;
   if (data) $('summary').textContent = partial ? '当前仅为最近的译文片段，不能作为完整文件回注' :
-    busy ? '保存进度可下载包含全部原文的副本，不会中断翻译' : '直接编辑译文，批量翻译会处理所有待译项';
+    busy ? '保存进度可随时续译，不会中断翻译' : '保存进度供工作台续译，导出 JSON 供 MTool 加载';
   showChecks();
 }
 function render() {
@@ -288,6 +296,7 @@ function render() {
     translated.value = data[key] ?? '';
     translated.oninput = () => {
       data[key] = Review.restoreLines(key,translated.value);
+      if (data[key] !== key) identical.delete(key);
       dirty = true;
       badges(flags,recheck(key));
       showChecks();
@@ -310,11 +319,12 @@ function render() {
 $('prev').onclick = () => { page--; render(); };
 $('next').onclick = () => { page++; render(); };
 $('filter').onchange = $('search').oninput = () => { page = 0; render(); };
-function load(map,name) {
+function load(map,name,confirmed=new Set()) {
   if (busy) throw Error('请先停止当前任务。');
   if (dirty && !confirm('当前修改还没有导出。确定要换文件吗？')) return;
   filename = name;
   data = map;
+  identical = confirmed;
   keys = Object.keys(map);
   page = 0; job = null; dirty = false; partial = false; lastReuse = null;
   refreshChecks();
@@ -327,12 +337,16 @@ async function readMap(file) {
   try { raw = new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()); }
   catch { throw Error('文件读取失败，请将 MTool JSON 另存为 UTF-8 编码后再试。'); }
   const map = parseMap(raw);
+  const progress = Review.openProgress(map);
+  if (progress) return progress;
   if (!Object.keys(map).length || Object.values(map).some(v => v !== null && typeof v !== 'string'))
     throw Error('请导入非空 MTool JSON，译文应为字符串或 null。');
-  return map;
+  return {data:map,identical:new Set()};
 }
 const openFile = guard(async file => {
-  if (file) load(await readMap(file),file.name);
+  if (!file) return;
+  const doc = await readMap(file);
+  load(doc.data,file.name.replace(/\.progress\.json$/i,'.json'),doc.identical);
 });
 $('open').onclick = $('replace').onclick = () => $('file').click();
 $('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
@@ -359,11 +373,12 @@ $('export').onclick = () => {
   download(filename.replace(/\.json$/i,'') + '.translated.json',data);
   dirty = false;
 };
-$('checkpoint').onclick = guard(async () => {
-  const id = job.id, name = filename.replace(/\.json$/i,'');
-  const snapshot = await api('jobs/' + id + '/checkpoint');
-  download(name + '.progress.json',snapshot);
-  message('已导出本次进度。重新导入该 JSON 即可继续。',true);
+$('saveProgress').onclick = $('checkpoint').onclick = guard(async () => {
+  const name = filename.replace(/\.json$/i,'');
+  const snapshot = busy ? await api('jobs/' + job.id + '/checkpoint?with_state=true') : {data,identical};
+  download(name + '.progress.json',Review.progress(snapshot.data,new Set(snapshot.identical)));
+  if (snapshot.data === data) dirty = false;
+  message('进度文件保留文本和同文标记，可在工作台重新打开。回到游戏请使用“导出 JSON”。',true);
 });
 $('report').onclick = () => {
   const rows = [];
@@ -383,9 +398,9 @@ $('memoryFile').onchange = guard(async event => {
   const file = event.target.files[0], destination = data;
   event.target.value = '';
   if (!file) return;
-  const previous = await readMap(file);
+  const previous = (await readMap(file)).data;
   if (busy || partial || destination !== data || document.querySelector('dialog[open]')) return;
-  memory = Review.memory(data,previous);
+  memory = Review.memory(data,previous,identical);
   memory.selected = new Set(memory.entries);
   memoryPage = 0;
   $('memoryName').textContent = '旧译文件 · ' + file.name;
@@ -467,6 +482,7 @@ function compare(index) {
   $('compareHeading').textContent = '重译第 ' + (index+1) + ' 条';
   $('redoSource').textContent = source;
   $('redoBefore').textContent = data[source] || '待译';
+  $('keepSource').textContent = identical.has(source) ? '恢复待译' : '保留原文';
   $('redoAfter').value = '';
   $('redoAfter').readOnly = false;
   $('requestRedo').disabled = false;
@@ -483,6 +499,18 @@ function validateCandidate() {
 $('redoAfter').oninput = validateCandidate;
 $('closeCompare').onclick = () => $('compareDialog').close();
 $('compareDialog').onclose = () => { candidate = null; };
+$('keepSource').onclick = () => {
+  const {source} = candidate;
+  if (identical.has(source)) identical.delete(source);
+  else {
+    if (Review.ready(source,data[source]) && !confirm('用原文替换当前译文，并在批量翻译中跳过这条？')) return;
+    data[source] = source;
+    identical.add(source);
+  }
+  dirty = true;
+  recheck(source); render();
+  $('compareDialog').close();
+};
 $('requestRedo').onclick = async () => {
   const current = candidate;
   $('requestRedo').disabled = $('acceptRedo').disabled = $('redoAfter').readOnly = true;
@@ -504,6 +532,8 @@ $('requestRedo').onclick = async () => {
 $('acceptRedo').onclick = () => {
   const {source} = candidate;
   data[source] = Review.restoreLines(source,$('redoAfter').value);
+  if (data[source] === source) identical.add(source);
+  else identical.delete(source);
   dirty = true;
   recheck(source); render();
   $('compareDialog').close();
@@ -532,7 +562,9 @@ async function sync(state) {
   layout(); render();
   try {
     if (state.status !== 'running' && state.status !== 'stopping') {
-      data = await api('jobs/' + id + '/result');
+      const result = await api('jobs/' + id + '/result?with_state=true');
+      data = result.data;
+      identical = new Set(result.identical);
       keys = Object.keys(data);
       partial = false;
       busy = false;
@@ -571,7 +603,7 @@ $('run').onclick = guard(async () => {
   $('filter').value = 'all';
   layout(); render();
   try {
-    const state = await api('jobs',{config,data});
+    const state = await api('jobs',{config,data,identical:[...identical]});
     lastReuse = null;
     await sync(state);
   }

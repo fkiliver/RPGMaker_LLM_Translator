@@ -124,6 +124,8 @@ dialog .pager{font-size:13px;color:var(--muted);margin:8px 0}
 .pager button{padding:4px 13px}
 #redoSource,#redoBefore{margin:5px 0 15px;max-height:16dvh;overflow:auto;white-space:pre-wrap}
 #redoBefore{color:var(--mint)}
+.flags small.same{background:#19383b;color:var(--mint)}
+#keepSource,#saveProgress{color:var(--mint);padding:6px;font-size:13px}
 @media(max-width:690px){
   #quality{padding:14px;gap:10px}
   #quality [data-filter]{padding:5px 8px;font-size:12px}

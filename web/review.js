@@ -40,7 +40,11 @@ const Review = (() => {
       if (!terms.has(first)) terms.set(first,[]);
       terms.get(first).push([source,Array.isArray(value) ? value[0] : value]);
     }
-    return (source,target) => {
+    return (source,target,confirmed=false) => {
+      if (confirmed && source === target && needs(source)) {
+        const flags = kana.test(source.replace(controls,'')) ? ['kana'] : [];
+        return {state:'ready',identical:true,flags};
+      }
       const state = !needs(source) ? 'skip' : ready(source,target) ? 'ready' : 'todo';
       if (!ready(source,target)) return {state, flags:[]};
       const flags = structure(source,target);
@@ -64,13 +68,13 @@ const Review = (() => {
     return value.replace(/\r\n|\n|\r/g, () => lines[i++] ?? lines[0] ?? '\n');
   }
 
-  function memory(current, previous) {
+  function memory(current, previous, identical=new Set()) {
     const entries = [];
     let existing = 0, conflict = 0, missing = 0, blocked = 0, skipped = 0;
     for (const [s,t] of Object.entries(current)) {
       if (!needs(s)) { skipped++; continue; }
       const old = Object.hasOwn(previous,s) ? previous[s] : null;
-      if (ready(s,t)) {
+      if (ready(s,t) || (s === t && identical.has(s))) {
         existing++;
         if (ready(s,old) && old !== t) conflict++;
       } else if (!ready(s,old)) missing++;
@@ -93,6 +97,26 @@ const Review = (() => {
     }
     return count;
   }
-  return {labels,checker,structure,unsafe,ready,needs,restoreLines,memory,apply};
+  // Array entries cannot collide with metadata, even when a game's text is "format" or "rows".
+  // Keep this document separate from the plain map loaded by MTool. No model settings are saved.
+  const format = 'RPGMaker-Workbench/1';
+  function progress(data, identical) {
+    return {format, rows:Object.keys(data).map(s => [s,data[s],s === data[s] && identical.has(s)])};
+  }
+  function openProgress(doc) {
+    if (doc.format !== format || !Array.isArray(doc.rows)) return null;
+    const data = Object.create(null), identical = new Set();
+    if (!doc.rows.length) throw Error('进度文件中没有条目。');
+    for (const row of doc.rows) {
+      if (!Array.isArray(row) || row.length !== 3 || typeof row[0] !== 'string' ||
+          (typeof row[1] !== 'string' && row[1] !== null) || typeof row[2] !== 'boolean' ||
+          (row[2] && row[0] !== row[1]) || Object.hasOwn(data,row[0]))
+        throw Error('进度文件含无效或重复的条目，已停止导入。');
+      data[row[0]] = row[1];
+      if (row[2]) identical.add(row[0]);
+    }
+    return {data,identical};
+  }
+  return {labels,checker,structure,unsafe,ready,needs,restoreLines,memory,apply,progress,openProgress};
 })();
 if (typeof module !== 'undefined') module.exports = Review;

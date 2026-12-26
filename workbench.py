@@ -97,12 +97,14 @@ class ModelLookup(BaseModel):
 class Task(BaseModel):
     config: Options
     data: dict[str, str | None] = Field(min_length=1)
+    identical: set[str] = Field(default_factory=set)
 
 
 class Job:
-    def __init__(self, data):
+    def __init__(self, data, identical=()):
         self.id = uuid.uuid4().hex
         self.data = data
+        self.identical = set(identical)
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.completed = self.failures = 0
@@ -131,11 +133,15 @@ class Job:
     def result(self, source, translation):
         with self.lock:
             self.data[source] = translation
+            if source == translation:
+                self.identical.add(source)
             self.recent.append({"source": source, "translation": translation})
 
-    def checkpoint(self):
+    def checkpoint(self, with_state=False):
         # Copy only the mapping. Values are immutable strings or None.
         with self.lock:
+            if with_state:
+                return {"data": self.data.copy(), "identical": list(self.identical)}
             return self.data.copy()
 
     def error(self, line, message):
@@ -146,7 +152,7 @@ class Job:
         # Never publish a partially written document. Include skipped rows when the runner exits.
         working = self.data.copy()
         try:
-            run_data(working, config, on_progress=self.progress, cancelled=self.stop.is_set,
+            run_data(working, config, identical=self.identical, on_progress=self.progress, cancelled=self.stop.is_set,
                      on_result=self.result, on_error=self.error)
         except Exception:
             with self.lock:
@@ -341,10 +347,12 @@ def models(body: ModelLookup):
 def start(body: Task):
     global current
     config = body.config.mtool()
+    if any(body.data.get(source) != source for source in body.identical):
+        raise HTTPException(422, "保留原文标记与文件内容不符，请重新检查进度文件")
     with job_lock:
         if current and current.snapshot()["status"] in ("running", "stopping"):
             raise HTTPException(409, "已有任务正在运行，请等待或停止当前任务")
-        current = Job(body.data)
+        current = Job(body.data, body.identical)
         state = current.snapshot()
         threading.Thread(target=current.run, args=(config,), daemon=True).start()
         return state
@@ -376,17 +384,17 @@ def stop(job_id: str):
 
 
 @app.get("/api/jobs/{job_id}/result")
-def result(job_id: str):
+def result(job_id: str, with_state: bool = False):
     job = lookup(job_id)
     if job.snapshot()["status"] in ("running", "stopping"):
         raise HTTPException(409, "请等待任务结束后再导出")
-    return JSONResponse(job.data)
+    return JSONResponse(job.checkpoint(with_state))
 
 
 @app.get("/api/jobs/{job_id}/checkpoint")
-def checkpoint(job_id: str):
+def checkpoint(job_id: str, with_state: bool = False):
     """A complete, resumable MTool map, including untranslated keys. Never contains settings."""
-    return JSONResponse(lookup(job_id).checkpoint())
+    return JSONResponse(lookup(job_id).checkpoint(with_state))
 
 
 @app.get("/api/bridge")

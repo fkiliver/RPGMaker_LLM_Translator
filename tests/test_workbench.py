@@ -216,6 +216,23 @@ class WorkbenchTests(unittest.TestCase):
             time.sleep(0.02)
         self.fail("job did not finish")
 
+    def test_progress_distinguishes_same_translation_from_untranslated_input(self):
+        payload = {"config": self.config, "data": {"魔法": "魔法", "你好": "", "森": "森"}, "identical": ["魔法"]}
+        task = "/api/jobs/" + self.client.post("/api/jobs", json=payload).json()["id"]
+        self.assertEqual(self.wait_for_result(task)["status"], "done")
+        self.assertEqual(len(self.model.received), 2)
+        state = self.client.get(task + "/result?with_state=true").json()
+        self.assertEqual(set(state["identical"]), {"魔法", "你好"})
+        self.assertEqual(state["data"], {"魔法": "魔法", "你好": "你好", "森": "你好"})
+        self.assertEqual(state["data"], self.client.get(task + "/result").json())
+        self.assertEqual(state, self.client.get(task + "/checkpoint?with_state=true").json())
+        for bad in (["不存在"], ["你好"]):
+            response = self.client.post("/api/jobs", json={**payload,"identical":bad})
+            self.assertEqual(response.status_code, 422)
+        resumed = self.client.post("/api/jobs", json={**state, "config": self.config})
+        self.wait_for_result("/api/jobs/" + resumed.json()["id"])
+        self.assertEqual(len(self.model.received), 2)
+
     def test_stop_preserves_unfinished_rows(self):
         self.config["endpoint"] = self.config["endpoint"].replace("/chat", "/wait")
         payload = {"config": self.config, "data": {"こんにちは": "", "まだ": None}}

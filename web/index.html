@@ -31,7 +31,7 @@
 <section class="banner" id="hero">
 <div class="tag"><i></i> MTOOL &nbsp; / &nbsp; JSON</div>
 <h1>翻译游戏文本</h1>
-<p>导入 MTool 导出的 JSON 文件，保留已有译文和游戏控制符。</p>
+<p>打开 MTool JSON 或工作台进度文件，保留已有译文和游戏控制符。</p>
 <div class="group"><button class="primary" id="open"><svg><use href="#folder"/></svg>选择文件</button><button id="demo" class="text">打开示例 <svg><use href="#arrow"/></svg></button></div>
 </section>
 <section id="bridgeHero" class="banner" hidden>
@@ -65,7 +65,10 @@
 <button data-filter="skip">原样保留 <b></b></button>
 <button data-filter="review">需复核 <b></b></button>
 </div>
+<div class="group">
+<button id="saveProgress" class="text" title="只供工作台继续翻译，保留已确认的同文标记，不含连接设置"><svg><use href="#archive"/></svg>保存进度</button>
 <button id="report" class="text" title="导出需复核行及每一项的原因"><svg><use href="#save"/></svg>校对报告</button>
+</div>
 </div>
 <div id="empty">
 <svg viewBox="0 0 96 72" aria-hidden="true"><path d="M20 24v-9h9V8h22v7h21v9h6v28h-6v7H22v-7h-6V24z" fill="#4c4379"/><path fill="#a398d9" d="M36 16h34v27H36z"/><path fill="#6555a3" d="M41 22h21v3H41zm0 7h14v3H41z"/><path d="M16 28h64v26h-5v6H21v-6h-5z" fill="#7d6ccc"/><path d="M45 41h4v-4h4v4h4v4h-4v4h-4v-4h-4zM7 16h3v4h4v3h-4v4H7v-4H3v-3h4zm76 24h3v4h4v3h-4v4h-3v-4h-4v-3h4z" fill="#c9baff"/></svg>
@@ -87,7 +90,7 @@
 <dialog id="compareDialog">
 <div class="row"><h2 id="compareHeading">单句重译</h2><button id="closeCompare" class="text" aria-label="关闭重译">✕</button></div>
 <small>日文原文</small><div id="redoSource"></div>
-<small>当前译文</small><div id="redoBefore"></div>
+<div class="row"><small>当前译文</small><button class="text" id="keepSource" title="确认同文后批量翻译将跳过此条">保留原文</button></div><div id="redoBefore"></div>
 <label>候选译文<textarea id="redoAfter" rows="4" placeholder="请求模型后可继续编辑"></textarea></label>
 <p id="redoNote" role="status"></p>
 <div class="row foot"><button id="requestRedo"><svg><use href="#spark"/></svg>请求重译</button><button id="acceptRedo" class="primary"><svg><use href="#check"/></svg>采用译文</button></div>
