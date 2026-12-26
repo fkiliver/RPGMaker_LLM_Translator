@@ -110,3 +110,32 @@ test('term matching skips calls, selects longest names and counts pins', () => {
   assert.equal(syntax.missed(input,syntax.scan('星野和星野和美嘉'),lookup),null);
   assert.throws(()=>syntax.validate('星乃',['${fn()}','','lock']));
 });
+
+test('locked names stay on their own line, in order and between the same controls', () => {
+  const check = review.checker({'星乃':['星野','','lock'],'鈴':['玲','','lock'],'星':['星','','lock']});
+  const source = '星乃と鈴は\\V[1]へ\n星からの手紙';
+  assert.deepEqual(check(source,'星野和玲前往\\V[1]\n星寄来的信').flags,[]);
+  for (const target of ['玲和星野前往\\V[1]\n星寄来的信','星野前往\\V[1]玲\n星寄来的信',
+                        '星野和玲前往\\V[1]星\n寄来的信','星野和玲和玲前往\\V[1]\n星寄来的信']) {
+    const item = check(source,target);
+    assert.deepEqual(item.flags,['term']);
+    assert.equal(item.termOrder,true);
+    assert.equal(review.unsafe(item.flags),false);
+  }
+  assert.deepEqual(check('星乃と星','星野').flags,['term']);
+  assert.deepEqual(check('星乃の話\nimg/星乃.prefab','星野的故事\nimg/星乃.prefab').flags,[]);
+  assert.deepEqual(check('星乃','星乃',true).term,['星乃','星野']);
+  assert.equal(review.unsafe(check('森${open(', '森${open(',true).flags),true);
+});
+
+test('manual review rejects changed calls or code fences while leaving display text editable', () => {
+  const check = review.checker({'星乃':['Hoshino','','lock']});
+  assert.deepEqual(check('`星乃`','`Hoshino`').flags,[]);
+  assert.deepEqual(review.structure('`星乃`','`Hoshino`'),[]);
+  assert.ok(review.unsafe(review.structure('`星乃`','`show("Hoshino")`')));
+  const source = '`朝の${actor(`月${x}`)}だ`\n```js\nopen("鍵");\n```';
+  const target = source.replace('朝の','清晨的').replace('だ','啊');
+  assert.deepEqual(review.structure(source,target),[]);
+  for (const bad of [target.replace('月','日'),target.replace('鍵','锁'),target.slice(0,-1)])
+    assert.equal(review.unsafe(review.structure(source,bad)),true);
+});

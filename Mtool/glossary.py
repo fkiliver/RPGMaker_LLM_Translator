@@ -120,7 +120,7 @@ class Protection:
         for a, b, term in glossary.matches(source, spans):
             if term.lock:
                 ranges.append((a, b, term.dst, "专名 " + term.dst + (" " + term.info if term.info else "")))
-        self.mapping, self.notes = {}, {}
+        self.mapping, self.notes, self.originals = {}, {}, {}
         cursor, number, parts = 0, start, []
         reserved = set(MARKER.findall(source))
         for a, b, value, note in sorted(ranges):
@@ -128,6 +128,7 @@ class Protection:
                 number += 1
             marker = f"控制符【{number}】"
             self.mapping[marker] = value
+            self.originals[marker] = source[a:b]
             if note:
                 self.notes[marker] = note
             parts.extend((source[cursor:a], marker))
@@ -143,11 +144,17 @@ class Protection:
     def expand(self, text):
         return MARKER.sub(lambda m: self.mapping[m[0]], text)
 
+    def expand_source(self, text):
+        """Reconstruct source history without substituting the localized names."""
+        return MARKER.sub(lambda m: self.originals[m[0]], text)
+
     def restore(self, text):
         if layout(self.masked) != layout(text) or MARKER.findall(text) != list(self.mapping):
             raise ValueError("控制符或行结构与原文不一致")
         restored = self.expand(text)
-        if (signature(self.source) != signature(restored) or
-                any(t.kind == "broken" for t in tokens(restored))):
+        expected = signature(self.source)
+        found = list(tokens(restored, expected))
+        if (expected != [restored[t.start:t.end] for t in found if t.kind != "break"] or
+                any(t.kind == "broken" for t in found)):
             raise ValueError("还原游戏文本后控制符发生了变化")
         return restored

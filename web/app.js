@@ -250,7 +250,9 @@ for (const btn of quickFilters) btn.onclick = () => {
 };
 
 function reasons(item) {
-  return item.flags.map(f => f === 'term' ? item.term.join(' → ') : Review.labels[f]);
+  return item.flags.map(f => f === 'term'
+    ? (item.termOrder ? '锁定译名位置或数量不符' : Review.labels.term) + ' · ' + item.term.join(' → ')
+    : Review.labels[f]);
 }
 function badges(node,item) {
   node.replaceChildren();
@@ -529,17 +531,19 @@ async function chooseHistory(current,index) {
     const {history} = await api('context',{text:current.source,rows,context_size,context_mode,context_chars});
     if (current !== candidate) return;
     const gal = config.model_type === 'galtransl';
-    const redraw = () => {
+    current.redraw = () => {
       const selected = current.pairs.filter(item=>item.box.checked).length;
+      const changed = current.sent?.some((value,i)=>value!==current.pairs[i].box.checked);
       summary.textContent = history.length ? '本次上文 · 已选 ' + selected + ' / ' + history.length :
         '未找到适用上文 · 仅重译本句';
+      if (changed) summary.textContent += ' · 新选择将在下次请求生效';
     };
     for (const pair of history) {
       const label = document.createElement('label'), box = document.createElement('input');
       label.className = 'checkLine';
       box.type = 'checkbox';
       box.checked = true;
-      box.onchange = redraw;
+      box.onchange = current.redraw;
       const line = document.createElement('span');
       line.textContent = gal ? pair[1] : pair.join('\n');
       label.append(box,line);
@@ -550,9 +554,14 @@ async function chooseHistory(current,index) {
       ? (gal ? 'GalTransl 只带入勾选的译文。' : 'Sakura 带入勾选的原文和译文。') + '取消勾选即可排除无关对白。'
       : '仅从前 5000 条内选取已完成、格式有效且符合当前设置的句子。';
     $('historyPanel').open = history.length > 0;
-    redraw();
+    current.redraw();
   } catch {
-    if (current === candidate) summary.textContent = '上文预览失败 · 仅重译本句';
+    if (current === candidate) {
+      current.pairs = [];
+      current.redraw = null;
+      choices.replaceChildren();
+      summary.textContent = '上文预览失败 · 仅重译本句';
+    }
   } finally {
     if (current === candidate) $('requestRedo').disabled = false;
   }
@@ -576,13 +585,17 @@ function compare(index) {
 }
 function validateCandidate() {
   const value = Review.restoreLines(candidate.source,$('redoAfter').value);
-  const item = inspect(candidate.source,value);
+  const item = inspect(candidate.source,value,true);
   $('acceptRedo').disabled = !value.trim() || Review.unsafe(item.flags);
   $('redoNote').textContent = reasons(item).join(' · ') || '确认无误后再采用。';
 }
 $('redoAfter').oninput = validateCandidate;
 $('closeCompare').onclick = () => $('compareDialog').close();
-$('compareDialog').onclose = () => { candidate = null; $('historyChoices').replaceChildren(); };
+$('compareDialog').onclose = () => {
+  if ($('compareDialog').open) return;
+  candidate = null;
+  $('historyChoices').replaceChildren();
+};
 $('keepSource').onclick = () => {
   const {source} = candidate;
   if (identical.has(source)) identical.delete(source);
@@ -600,10 +613,13 @@ $('requestRedo').onclick = async () => {
   $('requestRedo').disabled = $('acceptRedo').disabled = $('redoAfter').readOnly = true;
   $('redoNote').textContent = '正在请求模型…';
   try {
-    const history = current.pairs.filter(item=>item.box.checked).map(item=>item.pair);
+    const selected = current.pairs.map(item=>item.box.checked);
+    const history = current.pairs.filter((item,i)=>selected[i]).map(item=>item.pair);
     for (const {box} of current.pairs) box.disabled = true;
     const result = await api('test',{config,text:current.source,history});
     if (candidate !== current) return;
+    current.sent = selected;
+    current.redraw?.();
     $('redoAfter').value = result.translation;
     validateCandidate();
   } catch (error) {

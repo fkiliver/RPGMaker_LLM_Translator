@@ -2,9 +2,8 @@
 
 // All comparisons stay in this tab. No file names, glossary or old translations go to a model.
 const Review = (() => {
-  // Keep these in sync with Mtool/game_text.py. Paths are checked per line, even inside dialogue.
-  const resource = /(?:^|[/\\])(?:audio|img|movies|fonts|pictures|bgm|bgs|se|me)[/\\]|\.(?:[a-z0-9]{3}|jpeg|webp|webm|rpgmvp|rpgmvo|rpgmvm|ogg_|png_|m4a_)$/i;
   const syntax = typeof module === 'undefined' ? GameSyntax : require('./game-text.js');
+  const resource = syntax.resource;
   const kana = /[ぁ-ゖァ-ヺｦ-ﾟ]/;
   const breaks = /\r\n|\n|\r/;
   const labels = {
@@ -21,7 +20,7 @@ const Review = (() => {
   };
   const unsafe = flags => flags.some(f => hard.has(f));
 
-  function structure(source,target,left=syntax.scan(source),right=syntax.scan(target)) {
+  function structure(source,target,left=syntax.scan(source),right=syntax.scan(target,left)) {
     const issues = new Set();
     if (left.broken || right.broken || /<\/?think>|\0/i.test(target)) issues.add('invalid');
     const a = source.split(breaks), b = target.split(breaks);
@@ -43,19 +42,23 @@ const Review = (() => {
     return (source,target,confirmed=false) => {
       const left = syntax.scan(source);
       const translate = needs(source,left);
-      if (confirmed && source === target && translate) {
-        const flags = kana.test(left.plain) ? ['kana'] : [];
-        return {state:'ready',identical:true,flags};
-      }
-      const state = !translate ? 'skip' : ready(source,target) ? 'ready' : 'todo';
-      if (!ready(source,target)) return {state, flags:left.broken && translate ? ['invalid'] : []};
-      const right = syntax.scan(target);
+      // Keeping a line verbatim suppresses translation, not warnings about malformed code or names.
+      const identical = confirmed && source === target && translate;
+      const complete = identical || ready(source,target);
+      const state = !translate ? 'skip' : complete ? 'ready' : 'todo';
+      if (!complete) return {state, flags:left.broken && translate ? ['invalid'] : []};
+      const right = identical ? left : syntax.scan(target,left);
       const flags = structure(source,target,left,right);
       if (state !== 'skip' && kana.test(right.plain.split(breaks).filter(s => !resource.test(s.trim())).join('')))
         flags.push('kana');
       const term=state==='skip' ? null : syntax.missed(left,right,lookup);
-      if (term) flags.push('term');
-      return {state,flags,term};
+      const item = {state,flags,term};
+      if (identical) item.identical = true;
+      if (term) {
+        flags.push('term');
+        if (right.parts.some(part=>part.includes(term[1]))) item.termOrder = true;
+      }
+      return item;
     };
   }
 

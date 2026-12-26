@@ -37,6 +37,26 @@ class TextTests(unittest.TestCase):
         self.assertTrue(needs_translation('`月が綺麗だね、${person()}`'))
         self.assertNotIn("秘密",visible('森${f("秘密")}の鍵'))
 
+    def test_latin_pin_is_still_display_text_and_cannot_become_a_script(self):
+        terms = Glossary.from_dict({"星乃": ["Hoshino", "角色", "lock"]})
+        plan = Protection("`星乃`", terms)
+        self.assertEqual(plan.expand_source(plan.masked), "`星乃`")
+        self.assertEqual(plan.restore(plan.masked), "`Hoshino`")
+        self.assertFalse(needs_translation("`Hoshino`"))
+        with self.assertRaises(ValueError):
+            plan.restore(plan.masked.replace("控制符【2】", "fn(控制符【2】)"))
+
+    def test_nested_script_hides_its_own_terms_and_line_breaks(self):
+        source = '星乃「`残り${actors.map(a => `月${a.id}`).join(",")}人`」\r\n地図'
+        plan = Protection(source, Glossary.from_dict({"月": ["月亮", "", "lock"]}))
+        self.assertEqual(plan.notes, {})
+        self.assertNotIn("actors", plan.masked)
+        self.assertIn("残り", plan.masked)
+        self.assertEqual(plan.restore(plan.masked.replace("残り", "剩下")), source.replace("残り", "剩下"))
+        self.assertFalse(needs_translation('String.raw`名前${fn(1)}`'))
+        self.assertFalse(needs_translation('table["星乃"].get?.(`月${x}`)'))
+        self.assertTrue(needs_translation('薬草の価格が1.200'))
+
     def test_numbered_placeholders_cannot_be_reordered_dropped_or_injected(self):
         text = '星乃「`foo("花")`を${actor.name()}へ♡」'
         plan = Protection(text, Glossary.from_dict({"星乃":["星野","女主","lock"]}))

@@ -8,14 +8,14 @@ import requests
 
 if __package__:
     from . import responses_api
-    from .game_text import BREAK, RESOURCE, needs_translation, tokens, signature
+    from .game_text import BREAK, MARKER, RESOURCE, needs_translation, tokens, signature
     from .glossary import Protection
-    from .context import Window, boundary
+    from .context import Window
 else:
     import responses_api
-    from game_text import BREAK, RESOURCE, needs_translation, tokens, signature
+    from game_text import BREAK, MARKER, RESOURCE, needs_translation, tokens, signature
     from glossary import Protection
-    from context import Window, boundary
+    from context import Window
 
 
 class TranslationError(RuntimeError):
@@ -27,6 +27,7 @@ class InvalidOutput(TranslationError):
 
 
 _KANA = re.compile(r"[\uff66-\uff9f]+")
+_SEPARATORS = re.compile(f"({BREAK.pattern})")
 _GAL_SYSTEM = (
     "你是一个视觉小说翻译模型，可以通顺地使用给定的术语表以指定的风格将日文翻译成简体中文，"
     "并联系上下文正确使用人称代词，注意不要混淆使役态和被动态的主语和宾语，"
@@ -180,33 +181,44 @@ def _request(lines, config, history, api_idx, cancelled, hints=()):
 
 
 def translate_text(text, config, history=(), api_idx=0, cancelled=lambda: False):
-    context = Window.from_config(config)
-    for pair in history:
-        context.add(*pair)
+    return _translate_record(text, config, Window.from_config(config, history), api_idx, cancelled)
+
+
+def _translate_record(text, config, context, api_idx, cancelled):
+    """Use the original display text for context selection, never a masked or translated name."""
     try:
         protection = Protection(text, config["terms"])
-    except ValueError as exc:
-        raise InvalidOutput(str(exc)) from None
+        # Keep empty lines: smart mode treats them as explicit breaks between scenes.
+        parts = _SEPARATORS.split(protection.masked)
+        # An opening and closing display backtick may be in different requests.
+        # Remove just those delimiters from the history view, never from the actual result.
+        ticks = ({key for key, value in protection.mapping.items() if value == "`"}
+                 if context.size and len(parts) > 1 and "`" in text else ())
 
-    def translate_line(match):
-        line = match.group()
-        if context.smart and boundary(line):
-            context.entries.clear()
-        if not needs_translation(line):
-            return line
-        translated = _request([line], config, context.for_text(line), api_idx, cancelled, protection.hints(line))[0]
-        # Resolve locked names before retaining the previous sentence.
-        context.add(protection.expand(line), protection.expand(translated))
-        return translated
+        def history_line(value):
+            if not ticks:
+                return value
+            return MARKER.sub(lambda m: " " if m[0] in ticks else m[0], value)
 
-    try:
-        return protection.restore(re.sub(r"[^\r\n]+", translate_line, protection.masked))
+        for i in range(0, len(parts), 2):
+            line = parts[i]
+            source = protection.expand_source(history_line(line)) if context.size else line
+            if ticks and line.strip() and not source.strip():
+                continue  # A delimiter alone is not a blank scene break.
+            if needs_translation(line):
+                parts[i] = _request([line], config, context.for_text(source), api_idx,
+                                    cancelled, protection.hints(line))[0]
+            if context.size and i + 1 < len(parts):
+                # A line containing only pinned names can still be a completed turn.
+                context.add(source, protection.expand(history_line(parts[i])))
+        return protection.restore("".join(parts))
     except ValueError as exc:
         raise InvalidOutput(str(exc)) from None
 
 
 def translate_batch(lines, config, history, api_idx, cancelled):
     """Return one translation or TranslationError per input, in source order."""
+    context = history if isinstance(history, Window) else Window.from_config(config, history)
     if len(lines) > 1:
         try:
             plans, hints, start = [], [], 1
@@ -217,19 +229,23 @@ def translate_batch(lines, config, history, api_idx, cancelled):
                 plans.append(plan)
                 start = plan.next
                 hints.extend(plan.hints(plan.masked))
-            translated = _request([p.masked for p in plans], config, history, api_idx, cancelled, hints)
+            previous = context.for_text("\n".join(lines)) if context.size else ()
+            translated = _request([p.masked for p in plans], config, previous, api_idx, cancelled, hints)
             return [p.restore(t) for p, t in zip(plans, translated)]
         except (InvalidOutput, ValueError):
             pass
         except TranslationError as exc:
             return [exc] * len(lines)
     results = []
-    for text in lines:
+    for i, text in enumerate(lines):
         try:
-            translated = translate_text(text, config, history, api_idx, cancelled)
-            if config["context_size"]:
-                history = (*history, (text, translated))[-config["context_size"]:]
+            # A partial multi-line translation must not enter later prompts if restoration fails.
+            local = context.copy() if i + 1 < len(lines) and BREAK.search(text) else context
+            translated = _translate_record(text, config, local, api_idx, cancelled)
             results.append(translated)
         except TranslationError as exc:
+            translated = None
             results.append(exc)
+        if i + 1 < len(lines):
+            context.add(text, translated)
     return results

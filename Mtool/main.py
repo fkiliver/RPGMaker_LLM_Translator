@@ -119,17 +119,20 @@ def load_config():
 
 def _batches(rows, indices, size, smart=False):
     batch = []
+    previous_story = None
     for i in indices:
-        multiline = "\r" in rows.sources[i] or "\n" in rows.sources[i]
+        source = rows.sources[i]
+        multiline = "\r" in source or "\n" in source
+        current_story = story(source) if smart and not multiline and not boundary(source) else None
         if batch and (multiline or i != batch[-1] + 1 or len(batch) == size or
-                      smart and (boundary(rows.sources[i]) or boundary(rows.sources[batch[-1]]) or
-                                 story(rows.sources[i]) != story(rows.sources[batch[-1]]))):
+                      smart and (current_story is None or current_story != previous_story)):
             yield batch
             batch = []
-        if multiline:
+        if multiline or smart and current_story is None:
             yield [i]
         else:
             batch.append(i)
+        previous_story = current_story
     if batch:
         yield batch
 
@@ -186,7 +189,8 @@ def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None
                 window.add(rows.sources[i], rows.targets[i] if rows.done(i) else None)
             cursors[lane] = batch[0]
         texts = [rows.sources[i] for i in batch]
-        history = window.for_text(texts[0])
+        # Share no mutable history with a worker. Each line selects its own turn snapshot.
+        history = window.copy() if history_size else window
         api_idx = request_no % len(config["endpoint"])
         request_no += 1
         future = executor.submit(translate_batch, texts, config, history, api_idx, cancelled)

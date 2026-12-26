@@ -5,6 +5,7 @@ from importlib.util import find_spec
 import json
 import math
 import multiprocessing
+from multiprocessing.pool import ThreadPool
 import os
 from pathlib import Path
 import re
@@ -16,7 +17,7 @@ import httpx
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.append(str(Path(__file__).resolve().parents[1]))
 from Mtool import responses_api
-from Mtool.game_text import BREAK, needs_translation as contains_japanese, tokens
+from Mtool.game_text import BREAK, needs_translation as contains_japanese, tokens, visible
 from Mtool.glossary import Glossary, Term, Protection
 
 
@@ -24,19 +25,16 @@ class TranslationError(Exception):
     """可向客户端显示的错误。不要包含密钥、请求文本或上游响应体。"""
 
 
-def _get_glossary(gpt_dicts):
-    lines = []
-    for item in gpt_dicts:
-        line = f"{item['src']}->{item['dst']}"
-        if item.get("info"):
-            line += f" #{item['info']}"
-        lines.append(line)
-    return "\n".join(lines)
-
-
 def _request(prompt, text, history, glossary, max_tokens):
     """历史元素为 (原文, 译文)。兼容旧脚本传入的纯译文列表。"""
-    pairs = [(None, h) if isinstance(h, str) else h for h in history]
+    # Direct GGUF callers can pass history that hasn't gone through the HTTP dialogue window.
+    pairs = []
+    for turn in history:
+        src, dst = (None, turn) if isinstance(turn, str) else turn
+        src = None if src is None else visible(src).strip()
+        dst = visible(dst).strip()
+        if dst and src != "":
+            pairs.append((src, dst))
     messages = []
     if prompt == "galtransl":
         system = ("你是一个视觉小说翻译模型，可以通顺地使用给定的术语表以指定的风格将日文翻译成简体中文，"
@@ -180,10 +178,11 @@ class LLM(Backend):
         context = multiprocessing.get_context("spawn")
         self.pool = context.Pool(num_process, initializer=_init_worker,
                                  initargs=(model_path, cuda_device, context.Value("i", 0)))
+        # Preserve AsyncResult.get() for legacy scripts. Only inference runs in the GPU processes.
+        self.tasks = ThreadPool(num_process)
 
     def translate(self, text, history=(), gpt_dicts=()):
-        request = self.request(text, history, _get_glossary(gpt_dicts))
-        return self.pool.apply_async(_process_translate, (request,))
+        return self.tasks.apply_async(translate, (self, text, tuple(history), tuple(gpt_dicts)))
 
     def batch_translate(self, datas):
         tasks = [self.translate(**data) for data in datas]
@@ -198,6 +197,8 @@ class LLM(Backend):
             raise TranslationError("本地 GGUF 推理失败，请检查模型文件、设备与上下文长度") from exc
 
     def close(self):
+        self.tasks.close()
+        self.tasks.join()
         self.pool.close()
         self.pool.join()
         _translate_checked.cache_clear()
@@ -235,8 +236,33 @@ def create_backend(default_prompt="galtransl"):
     )
 
 
+def outer_spans(text):
+    """A display template may contain both '>' and line breaks. Only split around it."""
+    opening = None
+    for part in tokens(text):
+        if text[part.start:part.end] == "`":
+            if opening is None:
+                opening = part.start
+            else:
+                yield opening, part.end, "literal"
+                opening = None
+        elif opening is None:
+            yield part.start, part.end, part.kind
+    if opening is not None:
+        yield opening, len(text), "broken"
+
+
+def logical_lines(text):
+    cursor = 0
+    for start, end, kind in outer_spans(text):
+        if kind == "break":
+            yield text[cursor:start], text[start:end]
+            cursor = end
+    yield text[cursor:], ""
+
+
 @lru_cache(maxsize=1024)
-def _translate_checked(llm, text, history, terms):
+def _translate_checked(llm, text, history, terms, valid=None):
     # Terms are immutable values. Changing the dictionary or history invalidates a cached translation.
     glossary = Glossary(terms)
     counter = 1
@@ -256,23 +282,26 @@ def _translate_checked(llm, text, history, terms):
             if len(BREAK.findall(plan.masked)) != len(BREAK.findall(result)):
                 continue
             endings = iter(BREAK.findall(plan.masked))
-            return plan.restore(BREAK.sub(lambda _: next(endings), result))
+            restored = plan.restore(BREAK.sub(lambda _: next(endings), result))
+            # The same words can be valid dialogue but corrupt an enclosing SG field.
+            if valid is None or valid(restored):
+                return restored
         except ValueError:
             continue
     raise TranslationError(f"尝试 {llm.retries + 1} 次后，控制符或行结构仍与原文不一致")
 
 
-def translate(llm, text, history=(), local_dicts=(), global_dicts=()):
+def translate(llm, text, history=(), local_dicts=(), global_dicts=(), *, valid=None):
     if not contains_japanese(text):
         return text
-    local = tuple(_entries(local_dicts))
+    local = {term.src: term for term in _entries(local_dicts)}
     glossary = global_dicts if isinstance(global_dicts, Glossary) else Glossary(_entries(global_dicts))
     if local:
-        glossary = Glossary((*glossary.entries, *local))
+        glossary = Glossary((*local.values(), *(t for t in glossary.entries if t.src not in local)))
+    history = tuple(h if isinstance(h, str) else tuple(h) for h in history)
     # Preserve resource rows in mixed records without breaking a multi-line embedded expression.
-    if any(t.kind == "resource" for t in tokens(text)) and not any(
-            t.kind != "break" and BREAK.search(text, t.start, t.end) for t in tokens(text)):
-        return re.sub(r"[^\r\n]+", lambda m: translate(llm, m[0], history, (), glossary), text)
-    selected = glossary.entries if llm.full_dictionary else (
-        *local, *(term for _, _, term in glossary.matches(text)))
-    return _translate_checked(llm, text, tuple(history), tuple(dict.fromkeys(selected)))
+    if BREAK.search(text) and any(kind == "resource" for _, _, kind in outer_spans(text)):
+        return "".join(translate(llm, line, history, (), glossary, valid=valid) + ending
+                       for line, ending in logical_lines(text))
+    selected = glossary.entries if llm.full_dictionary else (term for _, _, term in glossary.matches(text))
+    return _translate_checked(llm, text, history, tuple(dict.fromkeys(selected)), valid)

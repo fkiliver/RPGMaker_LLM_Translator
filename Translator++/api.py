@@ -10,9 +10,9 @@ import re
 from fastapi import FastAPI, HTTPException, Request
 import uvicorn
 
-from llm import HTTPBackend, TranslationError, create_backend, read_dictionary, translate, worker_count
+from llm import (HTTPBackend, TranslationError, create_backend, logical_lines, outer_spans,
+                 read_dictionary, translate, worker_count)
 from Mtool.context import Window
-from Mtool.game_text import tokens, visible
 
 # 全局字典，只会将相关项传入模型。
 global_dicts = [
@@ -31,9 +31,9 @@ def port():
 async def lifespan(app):
     state = app.state
     state.history = int(os.getenv("LLM_HISTORY", "3"))
-    state.mode = os.getenv("LLM_HISTORY_MODE","all")
-    state.chars = int(os.getenv("LLM_HISTORY_CHARS","1024"))
-    if not 0 <= state.history <= 1000 or state.mode not in ("all","smart") or not 16 <= state.chars <= 32768:
+    state.mode = os.getenv("LLM_HISTORY_MODE", "all")
+    state.chars = int(os.getenv("LLM_HISTORY_CHARS", "1024"))
+    if not 0 <= state.history <= 1000 or state.mode not in ("all", "smart") or not 16 <= state.chars <= 32768:
         raise ValueError("请检查 LLM_HISTORY、LLM_HISTORY_MODE、LLM_HISTORY_CHARS")
     state.workers = worker_count()
     state.terms = read_dictionary(global_dicts)
@@ -54,63 +54,63 @@ app = FastAPI(lifespan=lifespan)
 _SG = re.compile(r"<SG[^:>\r\n<]*[:>]")
 
 
+def _surface(text):
+    # Preserve offsets into the original string, including CRLF, while hiding game syntax.
+    chars = list(text)
+    for start, end, kind in outer_spans(text):
+        if kind != "break":
+            chars[start:end] = [" "] * (end - start)
+    return "".join(chars)
+
+
 def _fields(data):
-    # Only '>' outside a tag, call, quoted template or interpolated expression closes the field.
     if "<SG" not in data:
         return
-    spans = iter(tokens(data))
-    protected = next(spans, None)
+    surface = _surface(data)
     pos = 0
-    while pos < len(data):
-        while protected and pos >= protected.end:
-            protected = next(spans, None)
-        if protected and pos >= protected.start:
-            pos = protected.end
+    while (start := surface.find("<SG", pos)) >= 0:
+        header = _SG.match(surface, start)
+        if not header:
+            raise TranslationError("SG 标签头未闭合，请检查原文")
+        pos = header.end()
+        if header[0].endswith(">"):
+            yield pos - 1, pos - 1
             continue
-        start = _SG.match(data, pos)
-        if not start:
-            pos += 1
-            continue
-        pos = start.end()
-        if start[0].endswith(">"):
-            yield pos-1, pos-1
-            continue
-        value = pos
-        while pos < len(data):
-            while protected and pos >= protected.end:
-                protected = next(spans, None)
-            if protected and pos >= protected.start:
-                pos = protected.end
-            elif data[pos] == ">":
-                yield value, pos
-                pos += 1
-                break
-            else:
-                pos += 1
-        else:
-            raise TranslationError("SG 标签未闭合，请检查原文")
+        end = surface.find(">", pos)
+        if end < 0 or surface.find("<SG", pos, end) >= 0:
+            raise TranslationError("SG 标签嵌套或未闭合，请检查原文")
+        yield pos, end
+        pos = end + 1
 
 
-def data_translate(state, data, history):
+def _valid_field(text):
+    return not re.search(r"<SG|>", _surface(text))
+
+
+def _valid_plain(text):
+    return "<SG" not in text or "<SG" not in _surface(text)
+
+
+def data_translate(state, data, window):
+    # Parse the entire row before sending any of it. SG names and wrapper text never enter history.
     fields = list(_fields(data))
-    if not fields:
-        return translate(state.backend, data, history, (), state.terms)
-    out, pos = [], 0
-    for start, end in fields:
-        value = data[start:end]
-        result = translate(state.backend, value, history, (), state.terms) if value else value
-        if ">" in visible(result):
-            raise TranslationError("译文中出现了额外的 SG 标签结束符")
-        out.extend((data[pos:start], result))
+    valid = _valid_field if fields else _valid_plain
+    smart = window.size and window.smart
+    out, updates, pos = [], [], 0
+    for start, end in fields or [(0, len(data))]:
+        out.append(data[pos:start])
         pos = end
-    return "".join(out) + data[pos:]
-
-
-def _history_text(text):
-    fields = list(_fields(text))
-    if not fields:
-        return text
-    return "\n".join(text[a:b] for a,b in fields if a != b)
+        if fields and start == end:
+            continue  # An empty field or flag is not a scene break.
+        value = data[start:end]
+        for source, ending in logical_lines(value) if smart else [(value, "")]:
+            result = translate(state.backend, source, window.for_text(source), (), state.terms, valid=valid)
+            out.extend((result, ending))
+            if smart:
+                window.add(source, result)
+            elif window.size:
+                updates.append((source, result))
+    return "".join(out) + data[pos:], updates
 
 
 def _parse_batch(body):
@@ -140,11 +140,14 @@ def batch_translate(body: dict, request: Request):
     width = 1 if state.mode == "smart" and state.history else state.workers
     for start in range(0, len(rows), width):
         group = rows[start:start + width]
-        futures = [state.executor.submit(data_translate, state, row, history.for_text(row)) for row in group]
-        for row, future in zip(group, futures):
+        # Serial dialogue owns its window. Parallel workers see a frozen group snapshot.
+        snapshot = history if history.smart else history.copy()
+        futures = [state.executor.submit(data_translate, state, row, snapshot) for row in group]
+        for future in futures:
             try:
-                result = future.result()
-                history.add(_history_text(row), _history_text(result))
+                result, updates = future.result()
+                for source, target in updates:
+                    history.add(source, target)
             except TranslationError as exc:
                 for pending in futures:
                     pending.cancel()
@@ -164,7 +167,9 @@ def single_translate(text: str, request: Request):
         raise HTTPException(403, "仅接受同源或本地客户端的请求")
     state = request.app.state
     try:
-        return state.executor.submit(data_translate, state, text, ()).result()
+        history = Window(state.history, state.mode, state.chars)
+        result, _ = state.executor.submit(data_translate, state, text, history).result()
+        return result
     except TranslationError as exc:
         raise HTTPException(502, str(exc)) from None
 

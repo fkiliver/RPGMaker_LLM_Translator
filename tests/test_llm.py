@@ -58,6 +58,15 @@ class TranslatorTests(unittest.TestCase):
             self.assertEqual(result, "甲$dat[1]\n乙$dat[2]")
         self.assertEqual(self.model.complete.call_count, 3)
 
+    def test_display_template_may_span_multiple_lines_next_to_resources(self):
+        text = 'img/猫.png\r\n`朝だ\n夜だ${fn(1)}`\raudio/夜.ogg'
+        self.model.complete.return_value = "控制符【1】早晨\n晚上控制符【2】控制符【3】"
+        self.assertEqual(llm.translate(self.model, text), text.replace("朝だ", "早晨").replace("夜だ", "晚上"))
+        self.model.complete.assert_called_once()
+        prompt = self.model.complete.call_args.args[0]["messages"][-1]["content"]
+        for hidden in ("img/", "audio/", "fn("):
+            self.assertNotIn(hidden, prompt)
+
     def test_invalid_results_never_cached(self):
         self.model.complete.side_effect = ["坏\n行"] * 3 + ["成功"]
         with self.assertRaises(llm.TranslationError):
@@ -75,6 +84,20 @@ class TranslatorTests(unittest.TestCase):
         self.assertTrue(llm.contains_japanese("ｶﾀｶﾅ"))
         self.assertFalse(llm.contains_japanese("img/pictures/魔法.png"))
 
+    def test_local_term_replaces_full_dictionary_entry_and_cache_tracks_history(self):
+        self.model.full_dictionary = True
+        global_terms = llm.Glossary.from_dict({"星乃": "旧名", "鍵": "钥匙"})
+        local = [{"src": "星乃", "dst": "星野", "lock": True}]
+        self.model.complete.side_effect = ["控制符【1】来了", "控制符【1】回来了", "她来了"]
+        source = "星乃が来た"
+        for history, expected in [([["朝","早"]], "星野来了"), ([["夜","晚"]], "星野回来了")]:
+            self.assertEqual(llm.translate(self.model, source, history, local, global_terms), expected)
+            prompt = self.model.complete.call_args.args[0]["messages"][-1]["content"]
+            self.assertIn("鍵->钥匙", prompt)
+            self.assertNotIn("旧名", prompt)
+        self.assertEqual(llm.translate(self.model, source, [["夜","晚"]], (), global_terms), "她来了")
+        self.assertEqual(self.model.complete.call_count, 3)
+
     def test_sakura_templates_and_paired_history(self):
         history = [("おはよう", "早安")]
         legacy = llm.Backend("sakura").request("はい", history, "はい->好")
@@ -87,6 +110,19 @@ class TranslatorTests(unittest.TestCase):
             {"role": "user", "content": "将下面的日文文本翻译成中文：はい"},
         ])
 
+    def test_direct_translation_only_uses_displayed_terms_and_prose(self):
+        self.model.complete.return_value = "星野的控制符【1】"
+        terms = [{"src": "星", "dst": "星星"}, {"src": "星乃", "dst": "星野"},
+                 {"src": "朗", "dst": "小朗"}]
+        history = [("おはよう", '早安${secret("朗")}'), '`show("朗")`']
+        source = '星乃の${secret("朗")}'
+        self.assertEqual(llm.translate(self.model, source, history, terms), '星野的${secret("朗")}')
+        user = self.model.complete.call_args.args[0]["messages"][-1]["content"]
+        self.assertIn("星乃->星野", user)
+        self.assertIn("历史翻译：早安", user)
+        for hidden in ("星星", "朗", "show", "secret"):
+            self.assertNotIn(hidden, user)
+
     def test_gguf_worker_with_stub_llama(self):
         # 真正启动 spawn 子进程，在临时目录用模拟类代替 GPU、模型和原生库。
         with TemporaryDirectory() as directory:
@@ -98,6 +134,10 @@ class TranslatorTests(unittest.TestCase):
                 "    def __init__(self, path, **kw):\n"
                 "        self.device = os.environ['CUDA_VISIBLE_DEVICES']\n"
                 "    def create_chat_completion(self, **kw):\n"
+                "        user = kw['messages'][-1]['content']\n"
+                "        if 'secret' in user: raise RuntimeError('unmasked game script')\n"
+                "        if '控制符【' in user:\n"
+                "            return {'choices':[{'message':{'content':'控制符【1】的控制符【2】'}}]}\n"
                 "        return {'choices':[{'message':{'content':'gpu' + self.device}}]}\n",
                 encoding="utf-8",
             )
@@ -107,6 +147,13 @@ class TranslatorTests(unittest.TestCase):
                     self.assertEqual(model.translate("はい").get(timeout=60), "gpu2")
                     self.assertEqual(model.batch_translate([{"text": "ねこ"}, {"text": "いぬ"}]), ["gpu2", "gpu2"])
                     self.assertEqual(llm.translate(model, "はい"), "gpu2")
+                    script = '${secret("月")}'
+                    terms = [{"src": "星乃", "dst": "星野", "lock": True}]
+                    self.assertEqual(model.translate(script).get(timeout=10), script)
+                    self.assertEqual(model.batch_translate([{"text": "星乃の" + script, "gpt_dicts": terms}]),
+                                     ["星野的" + script])
+                    with self.assertRaises(llm.TranslationError):
+                        model.translate("月${secret(1)}").get(timeout=10)
 
     def test_manual_script_keeps_source_and_existing_translations(self):
         with TemporaryDirectory() as directory:
