@@ -1,8 +1,8 @@
 # Translator++ 工作流
 
-在 Translator++ 中提取文本和回注译文，交给本地服务处理提示词、上文、术语和控制符。Windows x64 用户可直接使用 [v0.5.0 工作台](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.5.0/RPGMaker-Workbench-v0.5.0-win-x64.exe)，无需另装 Python。[图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/Translator--部署流程) 包含插件设置与回注步骤。
+在 Translator++ 中提取文本和回注译文，交给本地服务处理提示词、上文、术语和控制符。Windows x64 用户可直接使用 [v0.6.0 工作台](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.6.0/RPGMaker-Workbench-v0.6.0-win-x64.exe)，无需另装 Python。[图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/Translator--部署流程) 包含插件设置与回注步骤。
 
-**从旧版升级**　请停用旧代理，跳过旧版 `form.jsv` 的导入步骤。先备份工程，再用几行包含换行、特殊符号和共享路径的文本试译。
+**从旧版升级**　切换新版前先在工作台停止旧服务。更改词表、上文或模型后，重新启动 Translator++ 服务即可生效。请跳过旧版 `form.jsv` 的导入步骤。先备份工程，再用几行包含换行、特殊符号和共享路径的文本试译。
 
 ## 启动服务
 

@@ -2,9 +2,9 @@
 
 在本机翻译 RPG Maker 游戏的日文文本。工作台可以试译、批量翻译和校对 MTool 文本，也能为 Translator++ 提供本地翻译服务。
 
-**[下载 v0.5.0 工作台 · Windows x64](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.5.0/RPGMaker-Workbench-v0.5.0-win-x64.exe)** · [版本说明与校验文件](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/tag/v0.5.0) · [图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki) · [常见问题](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/常见问题)
+**[下载 v0.6.0 工作台 · Windows x64](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.6.0/RPGMaker-Workbench-v0.6.0-win-x64.exe)** · [版本说明与校验文件](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/tag/v0.6.0) · [图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki) · [常见问题](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/常见问题)
 
-> **当前分支为 v0.6.0-preview.2**。上方 v0.5.0 是已发布的稳定版。要体验旧译复用、进度文件、单句重译、模型预设和 Responses，请使用当前分支源码，按[手动启动](#手动启动)或[打包 Windows 程序](#打包-windows-程序)操作。
+**v0.6.0 新增** [复用旧译](#游戏更新后复用旧译)、[专名锁定与可选上文](#试用专名与上文)、[保存进度与单句校对](#保存进度与导出)。反引号中的对白可以翻译，嵌套调用会按原样还原。
 
 Windows 用户双击工作台 EXE 即可打开浏览器，无需安装 Python。点 **打开示例** 就能预览、编辑和导出。实际翻译需要另备模型服务。游戏文本的提取和加载由 MTool 或 Translator++ 完成。
 
@@ -13,9 +13,9 @@ Windows 用户双击工作台 EXE 即可打开浏览器，无需安装 Python。
 | 手上的文件或工具 | 推荐入口 | 结果保存位置 |
 | --- | --- | --- |
 | MTool 导出的 `ManualTransFile.json` | [本地工作台](#本地工作台) · [导出和加载教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/MTool部署流程) | 浏览器下载新的 JSON，保留源文件 |
-| 多份 JSON 或 Translator++ 导出的 CSV | [下载 main.exe](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.5.0/main.exe) · [命令行配置](#mtool-命令行) | 先备份，再定期写回任务文件 |
+| 多份 JSON 或 Translator++ 导出的 CSV | [下载 main.exe](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.6.0/main.exe) · [命令行配置](#mtool-命令行) | 先备份，再定期写回任务文件 |
 | Translator++ 工程 | [插件设置](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/Translator--部署流程) · [按路径排除和回注](Translator++/README.md) | 在 Translator++ 中校对并回注 |
-| macOS、Linux 或需要直接加载 GGUF | [下载源码包](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.5.0/RPGMaker_LLM_Translator-v0.5.0.zip) · [手动启动](#手动启动) | 工作台使用 HTTP，独立的 [Translator++ 后端](Translator++/README.md#可选的-gguf-模式) 可加载 GGUF |
+| macOS、Linux 或需要直接加载 GGUF | [下载源码包](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.6.0/RPGMaker_LLM_Translator-v0.6.0.zip) · [手动启动](#手动启动) | 工作台使用 HTTP，独立的 [Translator++ 后端](Translator++/README.md#可选的-gguf-模式) 可加载 GGUF |
 
 两份 Windows EXE 均未做代码签名。可用发布页的 `SHA256SUMS.txt` 核对下载文件。若要在 Unity 游戏中直接翻译对白，请看 [SakuraTranslator](https://github.com/fkiliver/SakuraTranslator)。
 
@@ -48,7 +48,7 @@ Windows 用户双击工作台 EXE 即可打开浏览器，无需安装 Python。
 
 1. 在 **术语表** 导入 [示例词表](docs/examples/story-terms.json)。在 **模型设置** 选「智能剧情」，历史条数填 3。导入 [12 条剧情示例](docs/examples/story.json)。
 2. 点第 7 条 **重译**。只会看到星野和美嘉的两句对白，菜单、图片路径和上一场景不会带入。可以取消勾选其中一句。预览在本机完成，点击 **请求重译** 才会使用模型。第 12 条已经换章，上文应为空。
-3. 第 10 条故意对调了两个人名。校对时可改为「星野『美嘉，来这边！』」。人名顺序只是复核提示，脚本和控制符损坏则会阻止采用候选。
+3. 第 10 条故意对调了两个人名。校对时可改为 `星野「美嘉，来这边！」`。人名顺序只是复核提示，脚本和控制符损坏则会阻止采用候选。
 
 ![重译时选择需要的上文](docs/story-context.png)
 
@@ -98,7 +98,7 @@ python3 -m venv .venv
 
 工作台默认使用 Chat Completions。上游支持 [Responses](https://developers.openai.com/api/docs/guides/migrate-to-responses) 时，可切换协议并核对 `/v1/responses`。两者均为非流式。Responses 请求设置 `store=false`，只携带本地选择的上下文，不发送温度、Top P 和频率惩罚。输出上限包含推理用量。未完成、工具调用、拒绝和含思考标签的响应会被拦截。远程服务实际如何处理数据请核对其说明。
 
-展开 **与 SakuraTranslator 共用模型预设**，可与 [Unity 助手预览版](https://github.com/fkiliver/SakuraTranslator/tree/codex/game-text-review) 互导 `model-profile.json`。文件只保存标准接口地址、协议、模型 ID 和模板。导入前核对服务地址，导入后按需重新填入密钥并点 **应用设置**。自定义网关路径或带查询参数的地址需手填。
+展开 **与 SakuraTranslator 共用模型预设**，可与 [SakuraTranslator v0.5.0 离线助手](https://github.com/fkiliver/SakuraTranslator/releases/tag/v0.5.0) 互导 `model-profile.json`。文件只保存标准接口地址、协议、模型 ID 和模板。导入前核对服务地址，导入后按需重新填入密钥并点 **应用设置**。自定义网关路径或带查询参数的地址需手填。
 
 | 模型 | MTool 的 `model_type` / `model_version` | Translator++ 的 `LLM_PROMPT` |
 | --- | --- | --- |
@@ -122,7 +122,7 @@ python3 -m venv .venv
   "model_type": "galtransl",
   "model_version": "4",
   "use_dict": true,
-  "dict": {"柑奈": ["柑奈", "女主角"], "学園": "学院"},
+  "dict": {"星乃": ["星野", "药师", "lock"], "森の入口": ["森林入口", "地名"]},
   "dict_mode": "Partial",
   "max_workers": 1,
   "batch_size": 1,
@@ -148,13 +148,15 @@ python3 -m venv .venv
 
 ### 从旧版迁移
 
+从 v0.5.0 升级时，先在旧工作台导出当前译文和词表，关闭旧服务，再启动新版。普通 MTool JSON 可以直接继续使用。新版的 `*.progress.json` 用于恢复校对进度，回注游戏时使用 `*.translated.json`。历史条数默认是 0，需要连贯对白时可先试 3 句智能剧情。
+
 `main.py` 与 `main_dev.py` 共用同一套翻译及恢复逻辑，后者额外在 `english_translations.log` 记录未出现汉字的翻译。旧的 `Sgaltransl` 拼写仍可读，MTool 保留 GalTransl 2.6 和 Sakura 0.8 / 0.9 / 0.10 的模板选择。旧配置请补填实际的 `model`。旧的 `last_processed` 游标不再决定跳过哪些条目，未保存的行会再次处理。
 
 升级 **Translator++** 时，请停用旧代理，在工作台切换到 **Translator++**，点 **启动服务**，再点 **复制地址**。插件的 Target URL 应为 `http://127.0.0.1:1500/v1/chat/completions`。清空 System Message Template，Body Message Template 只填 `${SOURCE_TEXT}`。更改模型或术语后要重启该服务。旧版直接加载 GGUF 的用法见 [Translator++ 独立运行指南](Translator++/README.md)。
 
 ## 打包 Windows 程序
 
-在 Windows x64 的干净 Python 3.12 环境中，从仓库根目录执行以下 PowerShell 命令。脚本将工作台和 MTool 命令行分别打包，保留已存在的同名文件。指定其他目录可使用 `-Output .\dist-preview`。本地 GGUF 模式仍需单独安装依赖并从源码启动。
+在 Windows x64 的干净 Python 3.12 环境中，从仓库根目录执行以下 PowerShell 命令。脚本将工作台和 MTool 命令行分别打包，保留已存在的同名文件。指定其他目录可使用 `-Output .\dist-local`。本地 GGUF 模式仍需单独安装依赖并从源码启动。
 
 ```powershell
 python -m pip install -r requirements.txt pyinstaller
