@@ -1,5 +1,2 @@
-pip
-wheel
-setuptools
-requests
-tqdm
+requests>=2.32,<3
+tqdm>=4.66,<5

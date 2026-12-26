@@ -1,124 +1,108 @@
-# Translator++工作流
+# Translator++ 工作流
 
-由于RPGMaker制作的游戏在文本细节上各不相同，在翻译了数个不同的游戏后，我总结了一套比较优秀的工作流，希望可以帮大家获得更好的翻译质量。
+在 Translator++ 中提取文本和回注译文，由本机 Python 服务处理提示词、上文、术语和控制符。先备份工程，选少量含换行、特殊符号和共享路径的行试译。
 
-**本文内容有较高上手门槛**
+## 启动服务
 
-## Translator++设置
+**从工作台启动**　按照[根目录说明](../README.md#本地工作台)配置上游模型、试译并启动 Translator++ 服务。工作台使用 HTTP 上游。修改设置后，请停止并重新启动服务使新配置生效。工作台只能停止自己启动的服务，退出工作台进程也会停止该服务。
 
-首先是自定义控制符，在翻译时，所有符合这些内容的文本都会被替换为`$dat[1]`这样的格式。由于各个游戏的控制符格式不同，官方默认的这些可能有未覆盖到的，需要单独处理。如图所示。
+**单独启动**　也可在安装好 Python 的环境里，从仓库根目录运行以下 PowerShell 命令。请勿在工作台已启动服务时重复占用端口 1500。
 
-![](pic/1.png)
+```powershell
+Set-Location 'Translator++'
+python -m pip install -r requirements.txt
+$env:LLM_ENDPOINT = 'http://127.0.0.1:8080/v1/chat/completions'
+$env:LLM_MODEL = 'galtransl'
+$env:LLM_PROMPT = 'galtransl'
+python api.py
+```
 
-以下是一些遇到过的情况，可以根据实际情况决定是否采用：
+在另一窗口打开 [健康检查](http://127.0.0.1:1500/health) 可确认服务模式和提示模板。这里不访问上游。要验证实际推理，请向批量接口发一条测试请求。
 
-- 在每一个正则表达式后添加`\d*`，这样可以将控制符后的数字也包含进去，避免`\C[1]1000`被后端替换为`控制符11000`。
-- 删除第四行的`\!`，这个不关键。
+```powershell
+$body = @{messages = @(@{role = 'user'; content = '["こんにちは","ありがとう"]'})} | ConvertTo-Json -Depth 5
+$reply = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:1500/v1/chat/completions' -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($body))
+$reply.choices[0].message.content | ConvertFrom-Json
+```
 
-或者，你也可以直接将2至4行整体替换为
+批量接口读取最后一条 `user` 消息。`content` 是 JSON 字符串数组的序列化结果，响应的 `choices[0].message.content` 同样是编码后的数组，顺序与输入相同。也保留了 `GET /?text=...` 单句接口，浏览器地址栏或历史记录可能保存查询文本。
 
-```re
+## Translator++ 设置
+
+安装 ChatGPT 插件。
+
+![Translator++ 插件管理中的 ChatGPT 插件](https://github.com/user-attachments/assets/b77fc7e6-cb04-4efc-8488-203ac74224ac)
+
+在自定义控制符中覆盖游戏用到的转义序列，插件会把匹配项变为 `${dat[1]}` 一类占位符。根据游戏实际格式调整规则。
+
+![Translator++ 自定义控制符](pic/1.png)
+
+如需让控制符后的数字也归入同一个占位符，可以把图中的第 2 至 4 行替换为
+
+```js
 /(\\[a-zA-Z0-9]+(?:\[.*?\]|<.*?\>)\d*|\\[a-zA-Z\{\}\\\$\.\|<\>\^]\d*)+/gi
 ```
 
-如果想得到更好的效果，我建议将更复杂的逻辑和提示词拼接工作放到Python后端处理。所以在OpenAI ChatGPT插件设置中，我建议清空**System Message Template**，将**Body Message Template**设置为仅包含`${SOURCE_TEXT}`，如图所示。
+**System Message Template** 留空，**Body Message Template** 只填 `${SOURCE_TEXT}`。**Target URL** 填 `http://127.0.0.1:1500/v1/chat/completions`。这是 Translator++ 服务的地址，模型上游由工作台或 `LLM_ENDPOINT` 单独配置。
 
-![](pic/2.png)
+![ChatGPT 插件的消息模板](pic/2.png)
 
-还有一些其它设置，例如如果想使用这个文件夹中的api，还需要将**Target URL**设置为`http://127.0.0.1:1500/v1/chat/completions`, **Batch Delay**设置为1，**Max Characters per Batch**设置为65536，**Max row per concurrent requests**尽量调大。
+**Batch Delay** 可从 1 开始。先把 **Max row per concurrent requests** 设成较小值，确认能在插件超时前完成后再逐步调高。后端每组最多并行处理 `LLM_WORKERS` 行。工作台的 `batch_size` 仅对 MTool 生效。
 
-## 为特定路径的文本打标签
+## 路径标记与回注
 
-MTools翻译的一个缺点就是会把所有字符串都翻译了，而Translator++也会读取很多无意义的字符串。翻译这些字符串不仅耗时，而且可能会破坏一些游戏逻辑。可以右键行，通过**Row Properties**查看字符串的路径，如图所示。
+同一字符串可能既是玩家看到的对白，又是脚本引用的变量名或资源路径。右键一行选择 **Row Properties** 查看路径。
 
-![](pic/3.png)
+![Row Properties 的上下文路径](pic/3.png)
 
-Translator++拥有js脚本执行功能，选中需要执行脚本的文件，右键，在**With XX Selected -> Run Automation -> For Each Row**执行脚本。
+1. 先检查[标记脚本](根据路径添加黄绿标签.js)和[回填脚本](绿色标签添加路径翻译.js)中的正则列表。两个脚本的排除规则应保持一致。它们会改写对应标签或逐路径译文，已有手工修改请先备份。
+2. 选中文件，右键 **With XX Selected → Run Automation → For Each Row**，执行标记脚本。黄色表示所有路径都应保留原文，绿色表示只有部分路径应保留。参考 [Translator++ 自动化文档](https://dreamsavior.net/docs/translator/execute-script/pin-your-automation-to-quickly-launch-from-translator/)。
+3. 翻译时排除黄色，以及原工作流中由 Translator++ 标记的红色和蓝色行。核对绿色行需要翻译的语境。
+4. 处理失败行并校对后，对同一批文件执行回填脚本。它会为绿色行中命中规则的路径指定原文，其他路径沿用行译文。检查结果后再回注并测试游戏。
 
-更多执行细节，请参考[官方文档](https://dreamsavior.net/docs/translator/execute-script/pin-your-automation-to-quickly-launch-from-translator/)。
+### 控制符和多行文本
 
-我推荐首先使用[脚本1](根据路径添加黄绿标签.js)对每行打标签，黄色为所有上下文路径都不需要翻译，绿色为仅有部分上下文路径需要翻译。
+- 后端将 `${dat[1]}`、`$dat[1]`、`\C[1]`、`%1` 等识别到的控制符替换为带分隔符的占位符，避免编号与紧随的数字合并。每行校验顺序、数量及空行布局，成功后恢复原控制符和换行格式。
+- `<SG説明:自由行動の説明です>` 这类 SG 标签仅翻译冒号后的值，保留标签名和外部文本。嵌套标签及游戏自定义语法仍需单独检查。
+- 输入格式错误会返回 HTTP 422，上游异常或结构校验多次失败会返回 HTTP 502 和出错行号。该批次不会返回错位的部分结果。请缩小批次、检查控制符或提高输出上限后重试。独立运行 `api.py` 时还可查看同目录的 `log.log`。
 
-注意，由于每个游戏的差异，没有一劳永逸的正则表达式列表。为了提高翻译质量，建议开始翻以前人工浏览一遍，增减需要的正则表达式。
+## 独立运行的配置
 
-## 开始翻译
+修改环境变量后重启服务。下表为直接执行 `python api.py` 时的默认值。由工作台启动时，使用页面上的设置。
 
-翻译的时候，红色和蓝色标签是Translator++加上的，记得和黄色的标签一起加入**黑名单**，这些行都不处理。
+| 环境变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| `PORT` | `1500` | 仅监听 `127.0.0.1`。改变端口后同步修改插件的 Target URL |
+| `LLM_ENDPOINT` | `http://127.0.0.1:8080/v1/chat/completions` | 上游完整 HTTP(S) 地址，避免指向服务自身 |
+| `LLM_MODEL` | 与 `LLM_PROMPT` 相同 | 上游识别的模型 ID 或别名 |
+| `LLM_PROMPT` | `galtransl` | `galtransl`、`sakura`、`sakura2`，见[模板选择](../README.md#地址模型和词典) |
+| `LLM_API_KEY` | 空 | 可选的上游 Bearer 密钥 |
+| `LLM_TIMEOUT` | `120` | HTTP 超时秒数 |
+| `LLM_WORKERS` | `2` | 所有请求共享的翻译线程数，至少 1 |
+| `LLM_HISTORY` | `3` | 本批已完成组中最多参考多少条原译文，0 关闭。批次间不共享上文 |
+| `LLM_DICT` | 脚本内的 `global_dicts` | JSON 词典，例 `{"七海":["七海","人名"]}`，设为 `{}` 清空 |
+| `LLM_DICT_MODE` | `Partial` | `Partial` 按原文匹配，`Full` 全量传入 |
+| `LLM_MAX_TOKENS` | `512` | 每次推理的最大输出 token 数 |
+| `LLM_RETRIES` | `2` | 行结构或控制符校验的额外重试次数，0 至 9 |
+| `LLM_GGUF` | 空 | 填写本地模型文件路径后改用进程内 GGUF 推理 |
+| `LLM_CUDA_DEVICES` | 空 | GGUF 模式的设备编号，用逗号分隔，每项对应一个进程 |
 
-## Python后端
+### 可选的 GGUF 模式
 
-虽然重复造轮子不是好行为，但是一个简单的Python后端就可以做到很多事情，还是值得简单造一个轮子的。
+旧版写死了模型路径和多卡进程列表。现在可以在 `Translator++` 目录通过环境变量选择本地 GGUF，按设备安装 [llama-cpp-python](https://llama-cpp-python.readthedocs.io/en/latest/)。以下示例使用已下载的模型。
 
-[llm.py](llm.py) 和 [api.py](api.py) 这两个文件实现了一些简单的功能，文件注释写的比较详细，这里就不再赘述代码细节，只简单介绍。
-
-### 使用方式
-
-库依赖不多，主要就需要安装一个 [llama-cpp-python](https://llama-cpp-python.readthedocs.io/en/latest/) 和一个 FastAPI。
-
-在修改了 [api.py](api.py) 的一些参数之后，只需要简单 `python api.py` 即可启动。
-
-```py
-port = 1500
-logging.basicConfig(filename="log.log")
-history_deque = deque(maxlen=3)
-llm = LLM("galtransl", "Sakura-GalTransl-7B-v3-Q5_K_S.gguf", 8, ["0", "1", "2", "3", "0", "1", "2", "3"])
-app = FastAPI()
-dicts = [
-    {"src": "控制符", "dst": "控制符"}
-]
+```powershell
+$env:LLM_GGUF = 'D:\Models\GalTransl-v4-4B-2601-Q5_K_S.gguf'
+$env:LLM_PROMPT = 'galtransl'
+$env:LLM_WORKERS = '1'
+python api.py
 ```
 
-port为服务启动的端口号。
+默认一个进程，首次推理时加载模型。若使用多卡，可设 `$env:LLM_CUDA_DEVICES = '0,1'` 并调整并发数。每个进程会加载一份模型，请按可用显存设置。返回 HTTP 模式时执行 `Remove-Item Env:LLM_GGUF`，再启动服务。
 
-basicConfig可以设置日志文件名，日志会记录控制符和行数翻译前后不一致的部分，供人工更正。
+### 手动脚本
 
-history_deque控制最大提供给LLM的上文数量。
+在 `Translator++` 目录运行，沿用同一套模型配置。两个脚本的提示模板默认是 `sakura`，运行前按模型调整 `LLM_PROMPT`。
 
-LLM的参数都有接口说明，值得一提的是工作进程数和CUDA列表：
-
-- 如果显存足够，建议一张卡上跑两个工作进程，可以吃满显卡算力，不推荐更多。
-- 如果有多张卡，可以每张卡上都跑单独的工作进程，这个配置是4张4090的参考配置。
-- 这边的工作进程越多，Translator++就应该设置越大的**Max row per concurrent requests**，以减少上下文切换的损耗。
-
-app一般不用修改。
-
-dicts是提供给模型的字典，如果要使用这个后端，至少保留控制符这个说明。
-
-如果不想深究，下面的小节可以跳过，直接看结束翻译段落即可。
-
-### 控制符格式
-
-代码中有一个处理，就是将Translator++的`${dat[1]}`这样的控制符全部替换为`控制符1`这样的文本，翻译完之后再替换回去。有什么用呢？请看例子：
-
-> 味方単体に１ターン『${dat[1]}無敵』を付与
-
-这段文本，如果直接让LLM翻译，很可能会丢失掉`${dat[1]}`这样的控制符，或者是插入在错误的位置。我也试过将前后分别翻译再拼接，反而会丢失上下文。这个问题卡了我很久，一度想让我去再训练一个可以处理控制符的模型。某一天我观察到LLM会倾向于原样输出中文文本，这给了我灵感，如果将控制符改成中文：
-
-> 味方単体に１ターン『控制符1無敵』を付与
-
-它就会翻译出正常的结果，并且把控制符放在合适的位置。哪怕是这种多控制符的文本：
-
-> 控制符1敵全体にダメージを与え『控制符2心傷』『控制符3心弱』状態にする。
-
-经过测试也可以正确翻译并处理控制符的位置。
-
-### SG说明格式
-
-代码中还有对`<SGXX:XX>`格式的说明的处理，例如：
-
-> <SG説明:生徒達に命令する事で、
-> 生徒達はＣＰを増やしたりします。
-> 増やしたＣＰは、スキルツリー呪力領域の開放や、
-> アイテム合成に使えます。>
-> <SG共通説明:自由行動の説明です>
-> <SGカテゴリ:\I[247]行動パート>
-
-这个里面的key是不能翻译的，而value是需要翻译的，所以代码对其进行了简单的提取处理。
-
-## 结束翻译
-
-翻译完成后，记得将日志中记录的错误进行简单的人工修正。
-
-然后使用[脚本2](绿色标签添加路径翻译.js)将绿色标签的上下文翻译自动设置完。
-
-最后就可以直接注入翻译开始游戏。
+- `python manual.py` 读取 `ManualTransFile.json` 的原文键，整份重新翻译到 `TranslatedFile.json`。若要保留已有译文，使用工作台或 MTool 命令行。
+- `python manual2.py` 处理 `../TransFile/*.txt` 中空译文的 `原文=` 行，跳过注释、正则规则及已有译文，结果写入 `../TranslatedFile/`，保留输入文件。

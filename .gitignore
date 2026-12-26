@@ -4,3 +4,12 @@ __pycache__
 ManualTransFile.json
 TranslatedFile.json
 TransFile/
+TranslatedFile/
+.venv/
+.env
+config.json
+*.mtool.bak
+*.mtool-progress.json
+*.pyc
+glossary.json
+*.translated.json

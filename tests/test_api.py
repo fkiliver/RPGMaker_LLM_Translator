@@ -1,0 +1,136 @@
+"""通过 ASGI 和内存 HTTP 上游验证完整 Translator++ 接口，无需模型和端口。"""
+
+from contextlib import asynccontextmanager
+from functools import partial
+import json
+import os
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Translator++"))
+import api
+sys.path.pop(0)
+
+
+def batch(rows):
+    return {"messages": [
+        {"role": "system", "content": ""},
+        {"role": "user", "content": json.dumps(rows)},
+    ]}
+
+
+def response(text, reason="stop"):
+    return httpx.Response(200, json={"choices": [
+        {"message": {"content": text}, "finish_reason": reason}
+    ]})
+
+
+class APITests(unittest.IsolatedAsyncioTestCase):
+    @asynccontextmanager
+    async def client(self, handler, **options):
+        env = dict(LLM_ENDPOINT="http://localhost:9876/v1/chat/completions",
+                   LLM_API_KEY="test-credential", LLM_MODEL="test-model",
+                   LLM_TIMEOUT="7", LLM_MAX_TOKENS="300", LLM_WORKERS="1")
+        env.update(options)
+        factory = partial(httpx.Client, transport=httpx.MockTransport(handler))
+        transport = httpx.ASGITransport(app=api.app)
+        with patch.dict(os.environ, env, clear=True), patch.object(httpx, "Client", factory):
+            async with api.lifespan(api.app):
+                async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                    yield client
+
+    async def test_empty_or_invalid_batch_does_not_infer(self):
+        async with self.client(lambda _: self.fail("unexpected model request")) as client:
+            self.assertEqual((await client.get("/health")).json(),
+                             {"status": "ok", "backend": "http", "prompt": "galtransl"})
+            result = await client.post("/v1/chat/completions", json=batch([]))
+            self.assertEqual(result.json()["choices"][0]["message"]["content"], "[]")
+            for body in ({}, batch("string"), batch([3]), {"messages": [{"content": "{bad"}]}):
+                result = await client.post("/v1/chat/completions", json=body)
+                self.assertEqual(result.status_code, 422)
+            result = await client.post("/v1/chat/completions", content=json.dumps(batch(["はい"])))
+            self.assertIn(result.status_code, (415, 422))
+            result = await client.get("/", params={"text": "はい"}, headers={"origin": "http://other"})
+            self.assertEqual(result.status_code, 403)
+
+    async def test_http_parameters_sg_tags_terms_and_history_isolation(self):
+        prompts = []
+
+        def model(request):
+            self.assertEqual(str(request.url), "http://localhost:9876/v1/chat/completions")
+            self.assertEqual(request.headers["Authorization"], "Bearer test-credential")
+            self.assertEqual(request.extensions["timeout"]["read"], 7)
+            body = json.loads(request.content)
+            self.assertEqual(body["model"], "test-model")
+            self.assertEqual(body["max_tokens"], 300)
+            self.assertEqual((body["temperature"], body["top_p"]), (0.3, 0.8))
+            self.assertFalse(body["stream"])
+            prompt = body["messages"][-1]["content"]
+            prompts.append(prompt)
+            return response({"ねこ": "猫", "いぬ": "狗", "さかな": "鱼"}[prompt.splitlines()[-1]])
+
+        async with self.client(model, LLM_DICT='{"ねこ":["猫","动物"],"とり":"鸟"}') as client:
+            result = await client.post("/v1/chat/completions", json=batch(["ねこ", "いぬ", "", "ID"]))
+            self.assertEqual(json.loads(result.json()["choices"][0]["message"]["content"]), ["猫", "狗", "", "ID"])
+            self.assertIn("ねこ->猫 #动物", prompts[0])
+            self.assertNotIn("とり", prompts[0])
+            self.assertIn("历史翻译：猫", prompts[1])
+            result = await client.post("/v1/chat/completions", json=batch(["<SG名:さかな><SG変数>"]))
+            self.assertEqual(json.loads(result.json()["choices"][0]["message"]["content"]), ["<SG名:鱼><SG変数>"])
+            self.assertNotIn("历史翻译", prompts[2])
+            self.assertNotIn("SG", prompts[2])
+
+    async def test_order_and_completed_group_context(self):
+        prompts = {}
+
+        def model(request):
+            prompt = json.loads(request.content)["messages"][-1]["content"]
+            word = prompt.splitlines()[-1]
+            prompts[word] = prompt
+            return response({"あ": "甲", "い": "乙", "う": "丙"}[word])
+
+        async with self.client(model, LLM_WORKERS="2", LLM_HISTORY="1") as client:
+            result = await client.post("/v1/chat/completions", json=batch(["あ", "い", "う"]))
+            self.assertEqual(json.loads(result.json()["choices"][0]["message"]["content"]), ["甲", "乙", "丙"])
+            self.assertNotIn("历史翻译", prompts["い"])
+            self.assertIn("历史翻译：乙", prompts["う"])
+            self.assertNotIn("甲", prompts["う"])
+
+    async def test_structural_error_aborts_whole_batch(self):
+        calls = []
+
+        def model(request):
+            calls.append(request)
+            return response("缺少控制符")
+
+        async with self.client(model, LLM_RETRIES="1") as client:
+            result = await client.post("/v1/chat/completions", json=batch(["", "こんにちは$dat[1]"]))
+            self.assertEqual(result.status_code, 502)
+            self.assertIn("第 2 行", result.json()["detail"])
+            self.assertNotIn("こんにちは", result.text)
+            self.assertEqual(len(calls), 2)
+
+    async def test_upstream_errors_do_not_leak_body_or_credentials(self):
+        def timeout(request):
+            raise httpx.ReadTimeout("secret", request=request)
+
+        for handler in (
+            timeout, lambda _: httpx.Response(401, text="secret"),
+            lambda _: httpx.Response(200, text="not json"),
+            lambda _: httpx.Response(200, json={"choices": []}),
+            lambda _: response("secret", "length"), lambda _: response(None),
+        ):
+            async with self.client(handler) as client:
+                result = await client.get("/", params={"text": "こんにちは"})
+                self.assertEqual(result.status_code, 502)
+                self.assertNotIn("secret", result.text)
+                self.assertNotIn("test-credential", result.text)
+
+    async def test_reject_self_reference(self):
+        with self.assertRaisesRegex(ValueError, "自身"):
+            async with self.client(None, LLM_ENDPOINT="http://localhost:1500/v1/chat/completions"):
+                self.fail("self-reference accepted")

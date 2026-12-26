@@ -1,0 +1,335 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const form = $('config');
+const field = name => form.elements.namedItem(name);
+const show = (id, visible) => $(id).hidden = !visible;
+const message = text => {
+  $('notice').textContent = text;
+  show('notice', !!text);
+};
+const guard = fn => async (...args) => {
+  message('');
+  try { await fn(...args); } catch (e) { message(e.message); }
+};
+async function api(path, body) {
+  const response = await fetch('/api/' + path, body === undefined ? {} : {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+  });
+  if (!(response.headers.get('content-type') || '').includes('application/json')) throw Error('工作台响应异常，请检查本地服务。');
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(Error(result.detail || '工作台请求失败，请检查设置。'), {status:response.status});
+  return result;
+}
+
+// Reject duplicate source strings before JSON.parse can silently discard a translation.
+function parseMap(raw) {
+  let data;
+  try { data = JSON.parse(raw); } catch { throw Error('JSON 解析失败，请检查双引号、逗号和编码。'); }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('需要以日文原文为键的 JSON 对象。');
+  const seen = new Set();
+  for (const hit of raw.matchAll(/("(?:[^"\\]|\\.)*")\s*:?/g)) {
+    if (!hit[0].endsWith(':')) continue;
+    const key = JSON.parse(hit[1]);
+    if (seen.has(key)) throw Error('发现重复原文，请先合并：' + key.slice(0,80));
+    seen.add(key);
+  }
+  return data;
+}
+
+function readTerms(raw) {
+  const terms = parseMap(raw.trim() || '{}');
+  for (const [key, val] of Object.entries(terms)) {
+    const parts = Array.isArray(val) ? val : [val];
+    if (!key.trim() || ![1,2].includes(parts.length) || parts.some(v => typeof v !== 'string') || !parts[0].trim())
+      throw Error('术语需包含原文和译文，可加一项备注。');
+  }
+  return terms;
+}
+$('readTerms').onclick = () => $('termFile').click();
+$('termFile').onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    const terms = readTerms(new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()));
+    if ($('terms').value.trim() && !confirm('用新词表替换当前页面中的词条？')) return;
+    $('terms').value = JSON.stringify(terms,null,2);
+    $('problem').textContent = '';
+  } catch (error) { $('problem').textContent = error.message; }
+  finally { event.target.value = ''; }
+};
+$('writeTerms').onclick = () => {
+  try { download('glossary.json',readTerms($('terms').value)); }
+  catch (error) { $('problem').textContent = error.message; }
+};
+
+function readSettings() {
+  const config = Object.fromEntries(new FormData(form));
+  [config.model_type, config.model_version] = config.profile.split(':');
+  delete config.profile;
+  config.endpoint = config.endpoint.trim();
+  config.model = config.model.trim();
+  const url = new URL(config.endpoint);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash || !config.model)
+    throw Error('请检查上游 HTTP(S) 地址和模型 ID。');
+  for (const el of form.querySelectorAll('[type=number]')) config[el.name] = el.valueAsNumber;
+  config.dict = readTerms($('terms').value);
+  return config;
+}
+let config = readSettings();
+let panel;
+function showModel() {
+  $('profileName').textContent = field('profile').selectedOptions[0].textContent;
+  $('connection').textContent = config.model + '  ·  ' + new URL(config.endpoint).host;
+  $('termCount').textContent = Object.keys(config.dict).length;
+}
+function modal(name) {
+  panel = name;
+  for (const id of ['modelPanel','termsPanel','trialPanel']) show(id,id === panel);
+  field('profile').value = config.model_type + ':' + config.model_version;
+  for (const el of form.querySelectorAll('[name]')) {
+    if (Object.hasOwn(config, el.name)) el.value = config[el.name];
+  }
+  $('terms').value = Object.keys(config.dict).length ? JSON.stringify(config.dict,null,2) : '';
+  $('chinese').value = '';
+  $('heading').textContent = {modelPanel:'模型设置',termsPanel:'术语表',trialPanel:'单句试译'}[panel];
+  $('problem').textContent = '';
+  $('apply').textContent = panel === 'trialPanel' ? '开始试译' : '应用设置';
+  $('dialog').showModal();
+}
+$('edit').onclick = $('settings').onclick = () => modal('modelPanel');
+$('glossary').onclick = () => modal('termsPanel');
+$('trial').onclick = () => modal('trialPanel');
+$('close').onclick = () => $('dialog').close();
+form.onsubmit = async event => {
+  event.preventDefault();
+  $('problem').textContent = '';
+  if (panel !== 'trialPanel') {
+    try {
+      config = readSettings();
+      showModel();
+      $('dialog').close();
+      message(busy || bridgeRunning ? '设置已更新，将在下次启动任务或服务时生效。' : '');
+    } catch (error) { $('problem').textContent = error.message; }
+    return;
+  }
+  $('apply').disabled = true;
+  $('chinese').value = '正在请求模型…';
+  try {
+    const result = await api('test', {config,text:$('japanese').value});
+    $('chinese').value = result.translation;
+  } catch (error) {
+    $('chinese').value = '';
+    $('problem').textContent = error.message;
+  } finally { $('apply').disabled = false; }
+};
+
+let data = null, filename = '', keys = [], page = 0, job = null, timer;
+let bridgeView = false, busy = false, dirty = false, bridgeRunning = false, partial = false;
+const pageSize = 30;
+const ready = key => data[key]?.trim() && data[key] !== key;
+function layout() {
+  show('hero', !bridgeView && !data);
+  show('project', !bridgeView && !!data);
+  show('progress', !bridgeView && !!job);
+  show('workspace', !bridgeView);
+  show('instructions', bridgeView);
+  show('bridgeHero', bridgeView);
+  show('empty', !data);
+  show('table', !!data);
+  show('tools', !!data);
+  show('run', !busy);
+  $('run').disabled = partial;
+  show('stop', busy);
+  $('replace').disabled = $('export').disabled = busy;
+  $('stop').disabled = !job || job.status !== 'running';
+  $('bridge').setAttribute('aria-pressed', bridgeView);
+  $('mtool').setAttribute('aria-pressed', !bridgeView);
+  $('title').textContent = filename;
+  $('count').textContent = keys.length;
+  if (data) $('summary').textContent = partial ? '当前仅为最近的译文片段，不能作为完整文件回注' :
+    busy ? '翻译进行中，结束后可编辑和导出' : '直接编辑译文，导出时保留原文和未完成项';
+}
+function render() {
+  if (!data) return;
+  const search = $('search').value.toLowerCase();
+  const filter = $('filter').value;
+  const indices = [];
+  keys.forEach((key,i) => {
+    if (filter !== 'all' && (filter === 'ready') !== !!ready(key)) return;
+    if (!search || key.toLowerCase().includes(search) || data[key]?.toLowerCase().includes(search)) indices.push(i);
+  });
+  page = Math.min(page,Math.max(0, Math.ceil(indices.length / pageSize)-1));
+  const start = page * pageSize;
+  const rows = $('rows');
+  rows.replaceChildren();
+  for (const index of indices.slice(start,start+pageSize)) {
+    const key = keys[index];
+    const row = document.createElement('div');
+    row.className = 'columns';
+    const number = document.createElement('span'), source = document.createElement('span');
+    number.textContent = index + 1;
+    source.textContent = key;
+    const translated = document.createElement('textarea');
+    translated.setAttribute('aria-label','第 ' + (index+1) + ' 条译文');
+    translated.rows = 1;
+    translated.placeholder = '待译';
+    translated.readOnly = busy;
+    translated.value = data[key] ?? '';
+    translated.oninput = () => {
+      const newline = key.match(/\r\n|\n|\r/)?.[0] || '\n';
+      data[key] = translated.value.replace(/\n/g, newline);
+      dirty = true;
+    };
+    row.append(number,source,translated);
+    rows.append(row);
+  }
+  $('range').textContent = indices.length ? (start+1) + ' – ' + Math.min(start+pageSize, indices.length) + '  /  ' + indices.length + ' 条' : '没有匹配的文本';
+  $('prev').disabled = !page;
+  $('next').disabled = start+pageSize >= indices.length;
+}
+$('prev').onclick = () => { page--; render(); };
+$('next').onclick = () => { page++; render(); };
+$('filter').onchange = $('search').oninput = () => { page = 0; render(); };
+function load(map,name) {
+  if (busy) throw Error('请先停止当前任务。');
+  if (!Object.keys(map).length || Object.values(map).some(v => v !== null && typeof v !== 'string'))
+    throw Error('请导入非空 MTool JSON，译文应为字符串或 null。');
+  if (dirty && !confirm('当前修改还没有导出。确定要换文件吗？')) return;
+  filename = name;
+  data = map;
+  keys = Object.keys(map);
+  page = 0; job = null; dirty = false; partial = false;
+  $('filter').value = 'all';
+  $('search').value = '';
+  layout(); render();
+}
+const openFile = guard(async file => {
+  if (!file) return;
+  let raw;
+  try { raw = new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()); }
+  catch { throw Error('文件读取失败，请将 MTool JSON 另存为 UTF-8 编码后再试。'); }
+  load(parseMap(raw),file.name);
+});
+$('open').onclick = $('replace').onclick = () => $('file').click();
+$('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
+window.ondragover = e => { e.preventDefault(); if (!bridgeView) document.body.classList.add('drag'); };
+window.ondragleave = e => { if (!e.relatedTarget) document.body.classList.remove('drag'); };
+window.ondrop = e => {
+  e.preventDefault();
+  document.body.classList.remove('drag');
+  if (!bridgeView && !$('dialog').open) openFile(e.dataTransfer.files[0]);
+};
+$('demo').onclick = guard(() => load({
+  '「おはよう、勇者さん！」':'「早上好，勇者！」','北の森に行ってみよう。':'','\\C[2]薬草\\C[0]を手に入れた！':'',
+  '星乃は空を見上げた。\n遠くに光が見える。':'','冒険を続けますか？':'','audio/bgm/森.ogg':''
+}, '示例故事.json'));
+function download(name, value) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(value,null,2)], {type:'application/json'}));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href),10000);
+}
+$('export').onclick = () => {
+  download(filename.replace(/\.json$/i,'') + '.translated.json',data);
+  dirty = false;
+};
+window.onbeforeunload = e => { if (dirty && !busy) { e.preventDefault(); e.returnValue = true; } };
+
+function displayProgress(state) {
+  const status = {running:'翻译中',stopping:'正在等待已发送的请求完成',stopped:'已停止',done:'处理完成',error:'处理异常'};
+  $('state').textContent = status[state.status];
+  $('stats').textContent = state.completed + ' / ' + state.total + ' 条  ·  失败 ' + state.failures + ' 条';
+  const progress = document.querySelector('progress');
+  progress.max = state.total;
+  progress.value = state.completed;
+  $('errors').textContent = [state.detail,...(state.errors || []).map(e => '第 ' + e.line + ' 条 · ' + e.message)].filter(Boolean).join('\n');
+}
+
+async function sync(state) {
+  clearTimeout(timer);
+  job = state;
+  const id = state.id;
+  if (!data) { data = Object.create(null); filename = '最近任务.json'; partial = true; }
+  for (const {source,translation} of state.recent || []) {
+    if (!Object.hasOwn(data,source)) keys.push(source);
+    data[source] = translation;
+  }
+  displayProgress(state);
+  layout(); render();
+  try {
+    if (state.status !== 'running' && state.status !== 'stopping') {
+      data = await api('jobs/' + id + '/result');
+      keys = Object.keys(data);
+      partial = false;
+      busy = false;
+      dirty = true;
+      layout(); render();
+      return;
+    }
+    timer = setTimeout(() => poll(id),650);
+  } catch (error) { retry(id,error); }
+}
+function retry(id,error) {
+  if (job?.id !== id || !busy) return;
+  if (error.status === 404) {
+    busy = false;
+    job = null;
+    dirty = true;
+    if (partial) filename = '仅部分译文.json';
+    layout(); render();
+    message('任务已失效，已保留本页收到的内容。请先导出副本，再重新导入原文件核对。');
+    return;
+  }
+  message(error.message + ' 连接已中断，将自动重试。刷新前请确认工作台进程仍在运行。');
+  timer = setTimeout(() => poll(id),3000);
+}
+async function poll(id) {
+  try {
+    const state = await api('jobs/' + id);
+    if (job?.id === id && busy) { message(''); await sync(state); }
+  } catch (error) { retry(id,error); }
+}
+$('run').onclick = guard(async () => {
+  busy = true;
+  job = null;
+  layout(); render();
+  try { await sync(await api('jobs',{config,data})); }
+  catch (error) { busy = false; layout(); render(); throw error; }
+});
+$('stop').onclick = guard(async () => {
+  $('stop').disabled = true;
+  try {
+    const state = await api('jobs/' + job.id + '/stop',{});
+    if (busy && state.id === job.id) { job = state; displayProgress(state); }
+  } finally { layout(); }
+});
+
+function showBridge(status) {
+  bridgeRunning = status.running;
+  $('url').textContent = status.url;
+  $('switch').textContent = bridgeRunning ? '停止服务' : '启动服务';
+  $('switch').classList.toggle('on',bridgeRunning);
+  $('bridgeState').textContent = bridgeRunning ? '服务运行中' : '尚未启动';
+}
+$('bridge').onclick = guard(async () => {
+  bridgeView = true; layout();
+  showBridge(await api('bridge'));
+});
+$('mtool').onclick = () => { bridgeView = false; layout(); };
+$('switch').onclick = guard(async () => {
+  $('switch').disabled = true;
+  try { showBridge(await api(bridgeRunning ? 'bridge/stop' : 'bridge/start',bridgeRunning ? {} : {config})); }
+  finally { $('switch').disabled = false; }
+});
+$('copy').onclick = guard(async () => {
+  await navigator.clipboard.writeText($('url').textContent);
+  $('copy').textContent = '已复制';
+  setTimeout(() => $('copy').textContent = '复制地址',1800);
+});
+showModel();
+layout();
+guard(async () => {
+  const state = await api('jobs/current');
+  if (state && !data) { busy = true; await sync(state); }
+})();

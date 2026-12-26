@@ -1,161 +1,140 @@
-from collections import Counter, deque
+"""Translator++ 的本地 Chat Completions 批量翻译服务。"""
+
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from fastapi import FastAPI, Request
-from llm import LLM, translate
-import logging
-import uvicorn
+from contextlib import asynccontextmanager, closing
 import json
+import logging
+import os
 import re
 
-port = 1500
-logging.basicConfig(filename="log.log")
-history_deque = deque(maxlen=3)
-llm = LLM("galtransl", "Sakura-GalTransl-7B-v3-Q5_K_S.gguf", 8, ["0", "1", "2", "3", "0", "1", "2", "3"])
-app = FastAPI()
-# 全局字典，只会将相关项传入模型
+from fastapi import FastAPI, HTTPException, Request
+import uvicorn
+
+from llm import HTTPBackend, TranslationError, create_backend, read_dictionary, translate, worker_count
+
+# 全局字典，只会将相关项传入模型。
 global_dicts = [
     {"src": "原文", "dst": "译文", "info": "说明（可选）"}
 ]
 
-def text_translate(text: str, history: tuple[str]) -> str:
-    """预处理文本并执行翻译
-    
-    Args:
-        text (str): 可能包含`${dat[数字]}`格式控制符的文本
-        history (tuple[str]): 历史翻译上下文（需传入可哈希的tuple）
-        
-    Returns:
-        str: 翻译后的文本
-        
-    Note:
-        1. 自动转换 ${dat[1]} ↔ 控制符1 的格式
-        2. 校验翻译前后控制符数量和行数是否一致，最多重试10次
-        3. 超过最多重试次数时会记录警告日志
-    """
-    pattern1 = r"\$\{dat\[(\d+)\]\}"
-    pattern2 = r"控制符(\d+)"
 
-    # 重试时控制符会继续向后标号，以提供不同的原文来提高成功率
-    counter = 0
-    def replace_to_chinese(match):
-        nonlocal counter
-        counter += 1
-        placeholder = "控制符" + str(counter)
-        dat_mapping[placeholder] = match.group(0)
-        return placeholder
-    
-    def replace_back_to_dat(match):
-        placeholder = match.group(0)
-        return dat_mapping.get(placeholder, placeholder)
+def port():
+    number = int(os.getenv("PORT", "1500"))
+    if not 1 <= number <= 65535:
+        raise ValueError("PORT 应为 1 到 65535")
+    return number
 
-    retry = True
-    retry_counter = 0
-    while retry and retry_counter < 10:
-        dat_mapping = {}
-        retry = False
-        retry_counter += 1
 
-        before = Counter(re.findall(pattern1, text))
-        line_num = len(text.splitlines())
-        result = re.sub(pattern1, replace_to_chinese, text)
-        dat_dicts = ({"src": key, "dst": key} for key in dat_mapping.keys())
-        result = translate(llm, result, history, dat_dicts, global_dicts)
-        result = re.sub(pattern2, replace_back_to_dat, result)
-        after = Counter(re.findall(pattern1, result))
+@asynccontextmanager
+async def lifespan(app):
+    state = app.state
+    state.history = int(os.getenv("LLM_HISTORY", "3"))
+    if state.history < 0:
+        raise ValueError("LLM_HISTORY 不可为负数")
+    state.workers = worker_count()
+    state.terms = read_dictionary(global_dicts)
+    with closing(create_backend()) as backend:
+        if isinstance(backend, HTTPBackend):
+            url = backend.endpoint
+            upstream_port = url.port or (443 if url.scheme == "https" else 80)
+            if url.host in {"127.0.0.1", "localhost", "::1", "0.0.0.0"} and upstream_port == port():
+                raise ValueError("LLM_ENDPOINT 不能指向 Translator++ 服务自身")
+        state.backend = backend
+        # 全部请求共用线程上限，不根据一个批次的行数创建线程。
+        with ThreadPoolExecutor(max_workers=state.workers) as executor:
+            state.executor = executor
+            yield
 
-        if before != after:
-            # logging.warning(f"{before} != {after}\n{text}\n{result}")
-            retry = True
-        elif line_num != len(result.splitlines()):
-            # logging.warning(f"line_num mismatch\n{text}\n{result}")
-            retry = True
-    if retry:
-        logging.warning(f"stop retry after {retry_counter} attempts\n{text}\n{result}")
-    # elif retry_counter > 1:
-    #     logging.warning(f"get correct translation after {retry_counter} attempts\n{text}\n{result}")
 
-    return result
+app = FastAPI(lifespan=lifespan)
+_SG = re.compile(r"<SG[^:>]*(?::(?P<value>[^>]*))?>")
 
-def data_translate(data: str, history: tuple[str]) -> str:
-    """处理包含<SG标签>的复合数据翻译
-    
-    Args:
-        data (str): 可能包含<SG...>标签的文本
-        history (tuple[str]): 历史翻译上下文（需传入可哈希的tuple）
-        
-    Returns:
-        str: 翻译后的完整文本
-        
-    Note:
-        1. 优先提取<SG...:内容>结构进行分段翻译
-        2. 无标签时直接调用text_translate
-        3. 保持原标签结构不变只翻译内容部分
-    """
-    pattern = r"<SG.*?>"
-    finds = re.findall(pattern, data, re.DOTALL)
-    if len(finds) > 0:
-        for raw in finds:
-            index = raw.find(":")
-            if index == -1:
-                continue
-            text = raw[index + 1 : -1]
-            text = text_translate(text, history)
-            data = data.replace(raw, f"{raw[:index]}:{text}>")
-    else:
-        data = text_translate(data, history)
-    return data
+
+def data_translate(state, data, history):
+    """SG 格式只翻译值，保留标签名、冒号及标签外的文本。"""
+    def run(text):
+        return translate(state.backend, text, history, (), state.terms)
+
+    def replace(match):
+        value = match["value"]
+        if not value:
+            return match.group()
+        result = run(value)
+        if ">" in result:
+            raise TranslationError("译文中出现了额外的 SG 标签结束符")
+        return match.group()[:-len(value) - 1] + result + ">"
+
+    if _SG.search(data):
+        return _SG.sub(replace, data)
+    return run(data)
+
+
+def _parse_batch(body):
+    messages = body.get("messages")
+    if isinstance(messages, list):
+        for message in reversed(messages):
+            if isinstance(message, dict) and message.get("role", "user") == "user":
+                try:
+                    rows = json.loads(message.get("content"))
+                except (TypeError, ValueError):
+                    break
+                if isinstance(rows, list) and all(isinstance(row, str) for row in rows):
+                    return rows
+                break
+    raise HTTPException(422, "最后一条 user 消息的 content 应为 JSON 编码的字符串数组")
+
 
 @app.post("/v1/chat/completions")
-async def read_item(request: Request):
-    """批量翻译API端点（POST方法）
-    
-    Args:
-        request (Request): FastAPI请求对象，需包含：
-        {
-            "messages": [{
-                "role": "user",
-                "content": "[\"text1\", \"text2\"]"  # JSON字符串数组
-            }]
-        }
-        
-    Returns:
-        dict: 格式化的响应数据：
-        {
-            "choices": [{
-                "message": {
-                    "content": "[\"trans1\", \"trans2\"]"  # JSON字符串数组
-                }
-            }]
-        }
-        
-    Note:
-        1. 使用ThreadPoolExecutor实现多文本并发翻译
-        2. 维护全局history_deque保存最近3条历史记录
-        3. 每个文本会附带其之前3条文本作为上文
-    """
-    data = await request.json()
-    data = data["messages"][0]["content"]
-    data = json.loads(data)
-    history = []
-    for d in data:
-        history.append(tuple(history_deque))
-        history_deque.append(d)
-    with ThreadPoolExecutor(len(data)) as executor:
-        data = executor.map(data_translate, data, history)
-    return {"choices": [{"message": {"content": json.dumps(list(data))}}]}
+def batch_translate(body: dict, request: Request):
+    if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
+        raise HTTPException(415, "请使用 application/json")
+    rows = _parse_batch(body)
+    state = request.app.state
+    history = deque(maxlen=state.history)
+    results = []
+    # 一组任务共享已完成组的真实译文，后续请求不会读到本批内容。
+    for start in range(0, len(rows), state.workers):
+        group = rows[start:start + state.workers]
+        context = tuple(history)
+        futures = [state.executor.submit(data_translate, state, row, context) for row in group]
+        for row, future in zip(group, futures):
+            try:
+                result = future.result()
+            except TranslationError as exc:
+                for pending in futures:
+                    pending.cancel()
+                detail = f"批次第 {len(results) + 1} 行翻译失败：{exc}"
+                logging.warning(detail)
+                raise HTTPException(502, detail) from None
+            results.append(result)
+            if result != row:
+                history.append((row, result))
+    content = json.dumps(results, ensure_ascii=False)
+    return {"choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": "stop"}]}
+
 
 @app.get("/")
-def read_item(text: str):
-    """单条文本翻译API端点（GET方法）
-    
-    Args:
-        text (str): 通过URL参数传递的待翻译文本
-        
-    Returns:
-        str: 直接返回翻译结果字符串
-    """
-    result = translate(llm, text, (), (), ())
-    return result
+def single_translate(text: str, request: Request):
+    origin = request.headers.get("origin")
+    if (request.headers.get("sec-fetch-site") in {"cross-site", "same-site"}
+            or (origin and origin != str(request.base_url).rstrip("/"))):
+        raise HTTPException(403, "仅接受同源或本地客户端的请求")
+    state = request.app.state
+    try:
+        return state.executor.submit(data_translate, state, text, ()).result()
+    except TranslationError as exc:
+        raise HTTPException(502, str(exc)) from None
 
-if __name__ == '__main__':
-    uvicorn.run(app, port=port)
+
+@app.get("/health")
+def health(request: Request):
+    """仅检查本服务是否已启动，不触发上游推理。"""
+    backend = request.app.state.backend
+    kind = "http" if isinstance(backend, HTTPBackend) else "gguf"
+    return {"status": "ok", "backend": kind, "prompt": backend.model_name}
+
+
+if __name__ == "__main__":
+    logging.basicConfig(filename="log.log", encoding="utf-8")
+    uvicorn.run(app, host="127.0.0.1", port=port(), access_log=False)

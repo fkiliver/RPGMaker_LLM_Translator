@@ -1,27 +1,47 @@
-# 一个手动运行的脚本，用于将 AutoTranslator 导出的文件进行批量翻译
-# 会自动遍历并翻译 TransFile 文件夹下的所有文件
+"""翻译 ../TransFile/*.txt 中的空译文，写入 ../TranslatedFile/，保留原文件。"""
 
 from concurrent.futures import ThreadPoolExecutor
-from llm import LLM, translate
+from contextlib import closing
 from itertools import repeat
-from tqdm import tqdm
-import json
-import os
+from pathlib import Path
+import re
 
-folder = "../TransFile"
-llm = LLM("sakura", "sakura-14b-qwen2.5-v1.0-q6k.gguf", 4, ["0", "1", "2", "3"])
-# 全局字典，只会将相关项传入模型
+from tqdm import tqdm
+
+from llm import create_backend, read_dictionary, translate, worker_count
+
+folder = Path("../TransFile")
+output = Path("../TranslatedFile")
 global_dicts = ()
 
-for filename in tqdm(os.listdir(folder)):
-    filepath = f"{folder}/{filename}"
-    with open(filepath, "r", encoding="utf-8") as fp:
-        raw_texts = [x.split("=")[0] for x in fp.readlines()]
 
-    with ThreadPoolExecutor(4) as executor:
-        iterator = executor.map(translate, repeat(llm), raw_texts, repeat(()), repeat(()), repeat(global_dicts))
-        results = list(tqdm(iterator, total=len(raw_texts)))
+def empty_rows(lines):
+    for index, line in enumerate(lines):
+        if line.lstrip("\ufeff \t").startswith(("#", "//", "r:", "sr:")):
+            continue
+        # 不将转义的等号当作分隔符。
+        match = re.search(r"(?<!\\)=(?=[ \t\r\n]*\Z)", line)
+        if match and not re.search(r"(?<!\\)=", line[:match.start()]):
+            source = line[:match.start()].lstrip("\ufeff")
+            if source.strip():
+                yield index, source
 
-    with open(filepath, "w", encoding="utf-8") as fp:
-        for i in range(len(raw_texts)):
-            fp.write(f"{raw_texts[i]}={results[i]}\n")
+
+def main():
+    terms = read_dictionary(global_dicts)
+    output.mkdir(exist_ok=True)
+    with closing(create_backend("sakura")) as llm, ThreadPoolExecutor(worker_count()) as executor:
+        for path in tqdm(sorted(folder.glob("*.txt"))):
+            with path.open(encoding="utf-8", newline="") as fp:
+                lines = fp.readlines()
+            rows = dict(empty_rows(lines))
+            iterator = executor.map(translate, repeat(llm), rows.values(), repeat(()), repeat(()), repeat(terms))
+            for index, result in zip(rows, tqdm(iterator, total=len(rows))):
+                raw = lines[index].rstrip("\r\n")
+                lines[index] = raw.rstrip(" \t") + result + lines[index][len(raw):]
+            with (output / path.name).open("w", encoding="utf-8", newline="") as fp:
+                fp.writelines(lines)
+
+
+if __name__ == "__main__":
+    main()

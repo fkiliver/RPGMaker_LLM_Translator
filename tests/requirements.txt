@@ -1,0 +1,3 @@
+-r ../requirements.txt
+# TestClient uses HTTPX2 on current Starlette. The runtime HTTP backends remain independent.
+httpx2>=2,<3; python_version >= "3.11"

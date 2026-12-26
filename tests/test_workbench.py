@@ -1,0 +1,157 @@
+"""Loopback integration tests. No GGUF files, GPU, API credentials or internet needed."""
+
+from contextlib import ExitStack
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+import httpx
+
+import workbench
+
+
+class LocalModel(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.received.append((body, self.headers.get("Authorization")))
+        if self.path == "/wait":
+            self.server.started.set()
+            self.server.resume.wait(10)
+        if body["messages"][-1]["content"].endswith("だめ"):
+            self.send_error(401, "must-not-be-forwarded")
+            return
+        output = {"choices": [{"message": {"content": "你好"}}]}
+        data = json.dumps(output).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class WorkbenchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.model = ThreadingHTTPServer(("127.0.0.1", 0), LocalModel)
+        cls.model.started = threading.Event()
+        cls.model.resume = threading.Event()
+        threading.Thread(target=cls.model.serve_forever, daemon=True).start()
+        cls.addClassCleanup(cls.model.server_close)
+        cls.addClassCleanup(cls.model.shutdown)
+
+    def setUp(self):
+        self.model.received = []
+        self.model.started.clear()
+        self.model.resume.clear()
+        self.config = {"endpoint": f"http://127.0.0.1:{self.model.server_port}/chat",
+                       "model": "local", "dict": {"こんにちは": ["你好", "问候"]}, "retries": 0}
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "LLM_API_KEY": "ambient"}))
+        stack.enter_context(patch.object(workbench, "current", None))
+        stack.enter_context(patch.object(workbench, "bridge", workbench.Bridge(0)))
+        self.client = stack.enter_context(TestClient(workbench.app, base_url="http://127.0.0.1:1510"))
+        self.addCleanup(self.model.resume.set)
+
+    def test_local_api_and_errors_hide_secrets(self):
+        payload = {"config": {**self.config, "api_key": "secret", "timeout": -1}}
+        for header in ({"Origin": "http://localhost:6543"}, {"Sec-Fetch-Site": "cross-site"},
+                       {"Host": "example.invalid:1510"}):
+            response = self.client.post("/api/test", headers=header, json=payload)
+            self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.client.post("/api/test", content="{}").status_code, 415)
+        response = self.client.post("/api/test", json=payload)
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn("secret", response.text)
+        for endpoint in ("file:///example", "http://127.0.0.1:1500", "http://localhost:1510"):
+            response = self.client.post("/api/test", json={"config": {**self.config, "endpoint": endpoint}})
+            self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.client.get("/workbench.py").status_code, 404)
+        self.assertFalse(self.model.received)
+
+    def test_trial_and_background_job(self):
+        self.assertIsNone(self.client.get("/api/jobs/current").json())
+        trial = self.client.post("/api/test", json={"config": self.config})
+        self.assertEqual(trial.json(), {"translation": "你好"})
+        request, auth = self.model.received[0]
+        self.assertIsNone(auth)
+        self.assertIn("こんにちは->你好 #问候", request["messages"][-1]["content"])
+        data = {"こんにちは": "", "世界": "原有翻译", "だめ": None, "img/顔.png": "img/顔.png"}
+        response = self.client.post("/api/jobs", json={"config": self.config, "data": data})
+        task = "/api/jobs/" + response.json()["id"]
+        state = self.wait_for_result(task)
+        self.assertEqual(self.client.get("/api/jobs/current").json(), state)
+        self.assertEqual((state["status"], state["completed"], state["failures"]), ("done", 4, 1))
+        self.assertEqual(state["recent"], [{"source": "こんにちは", "translation": "你好"}])
+        self.assertEqual(state["errors"][0]["line"], 3)
+        self.assertIn("401", state["errors"][0]["message"])
+        self.assertNotIn("must-not-be-forwarded", str(state))
+        self.assertEqual(self.client.get(task + "/result").json(), {**data, "こんにちは": "你好"})
+        self.assertEqual(len(self.model.received), 3)
+
+    def test_invalid_export_does_not_replace_current_job(self):
+        data = {"こんにちは": "人工校对"}
+        response = self.client.post("/api/jobs", json={"data": data, "config": self.config})
+        task = "/api/jobs/" + response.json()["id"]
+        self.wait_for_result(task)
+        for invalid in ([], {}, {"はい": ["译文"]}):
+            response = self.client.post("/api/jobs", json={"data": invalid, "config": self.config})
+            self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.client.get(task + "/result").json(), data)
+        self.assertFalse(self.model.received)
+
+    def wait_for_result(self, task):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            state = self.client.get(task).json()
+            if state["status"] not in ("running", "stopping"):
+                return state
+            time.sleep(0.02)
+        self.fail("job did not finish")
+
+    def test_stop_preserves_unfinished_rows(self):
+        self.config["endpoint"] = self.config["endpoint"].replace("/chat", "/wait")
+        payload = {"config": self.config, "data": {"こんにちは": "", "まだ": None}}
+        task = "/api/jobs/" + self.client.post("/api/jobs", json=payload).json()["id"]
+        self.assertTrue(self.model.started.wait(5))
+        self.assertEqual(self.client.post("/api/jobs", json=payload).status_code, 409)
+        self.assertEqual(self.client.get(task + "/result").status_code, 409)
+        self.assertEqual(self.client.post(task + "/stop", json={}).json()["status"], "stopping")
+        self.model.resume.set()
+        self.assertEqual(self.wait_for_result(task)["status"], "stopped")
+        self.assertEqual(len(self.model.received), 1)
+        self.assertIsNone(self.client.get(task + "/result").json()["まだ"])
+
+    def test_bridge_preserves_existing_server(self):
+        workbench.bridge.port = self.model.server_port
+        response = self.client.post("/api/bridge/start", json={"config": self.config})
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(self.client.post("/api/bridge/stop", json={}).json()["running"])
+        self.assertEqual(self.client.post("/api/test", json={"config": self.config}).status_code, 200)
+
+    def test_real_bridge_lifecycle(self):
+        self.config.update(model_type="sakura", model_version="2.0beta1", api_key="test-value")
+        self.config["dict"]["未命中"] = "大词典" * 12000
+        response = self.client.post("/api/bridge/start", json={"config": self.config})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["running"])
+        self.assertNotIn("test-value", response.text)
+        payload = {"messages": [{"role": "user", "content": json.dumps(["こんにちは"])}]}
+        with httpx.Client(trust_env=False) as http:
+            reply = http.post(response.json()["url"], json=payload)
+        self.assertEqual(json.loads(reply.json()["choices"][0]["message"]["content"]), ["你好"])
+        request, auth = self.model.received[0]
+        self.assertEqual(auth, "Bearer test-value")
+        self.assertEqual([msg["role"] for msg in request["messages"]], ["user"])
+        self.assertIn("こんにちは->你好 #问候", request["messages"][0]["content"])
+        self.assertNotIn("大词典", request["messages"][0]["content"])
+        self.assertFalse(self.client.post("/api/bridge/stop", json={}).json()["running"])
+        self.assertFalse(self.client.get("/api/bridge").json()["running"])

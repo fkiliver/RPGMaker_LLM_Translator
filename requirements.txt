@@ -1,0 +1,3 @@
+-r Mtool/requirements.txt
+-r Translator++/requirements.txt
+pydantic>=2,<3

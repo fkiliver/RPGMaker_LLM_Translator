@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RPGMaker · 翻译工作台</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<svg class="sprites" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3 18V5h7l2 3h9v3M6 12h16l-3 7H3z"/></symbol>
+<symbol id="tune" viewBox="0 0 24 24"><path d="M3 7h8m5 0h5M3 17h3m5 0h10"/><circle cx="13" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></symbol>
+<symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8z" fill="currentColor"/></symbol>
+<symbol id="spark" viewBox="0 0 24 24"><path d="M10 5q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8zm9-3v6m-3-3h6"/></symbol>
+<symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+</defs></svg>
+<header><div class="wrap row">
+<div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#ac94ff" d="M0 4h4V0h15v4h4v15H10l-6 6v-6H0z"/><path fill="#70dfda" d="M12 10h16v4h4v12h-5v6l-6-6h-9z"/><path d="M16 15h3v4h-3zm8 0h3v4h-3z" fill="#171430"/></svg>RPGMaker <span>翻译工作台</span></div>
+<nav aria-label="工作流"><button id="mtool" aria-pressed="true">MTool 翻译</button><button id="bridge" aria-pressed="false">Translator++</button></nav>
+<button id="settings"><svg><use href="#tune"/></svg>模型设置</button>
+</div></header>
+<main class="wrap">
+<div id="notice" role="status" hidden></div>
+<input type="file" id="file" accept=".json" hidden>
+<section class="banner" id="hero">
+<div class="tag"><i></i> MTOOL &nbsp; / &nbsp; JSON</div>
+<h1>翻译游戏文本</h1>
+<p>导入 MTool 导出的 JSON 文件，保留已有译文和游戏控制符。</p>
+<div class="group"><button class="primary" id="open"><svg><use href="#folder"/></svg>选择文件</button><button id="demo" class="text">打开示例 <svg><use href="#arrow"/></svg></button></div>
+</section>
+<section id="bridgeHero" class="banner" hidden>
+<div class="tag"><i></i> TRANSLATOR++ &nbsp; / &nbsp; API</div>
+<h1>Translator++ 本地服务</h1>
+<p>将 Translator++ 的批量请求转给当前模型，校验控制符与换行。</p>
+<div class="group"><button id="switch" class="primary">启动服务</button><span id="bridgeState"></span></div>
+</section>
+<section id="project" class="row" hidden>
+<div><h2 id="title"></h2><p id="summary"></p></div>
+<div class="group"><button id="replace"><svg><use href="#folder"/></svg>换文件</button><button id="export"><svg><use href="#save"/></svg>导出 JSON</button><button id="run" class="primary"><svg><use href="#play"/></svg>开始翻译</button><button id="stop" hidden>停止翻译</button></div>
+</section>
+<div class="bar row">
+<button id="edit" title="编辑模型连接"><span class="chip"><svg><use href="#spark"/></svg></span><span><b id="profileName"></b><small id="connection"></small></span></button>
+<div class="group"><button id="glossary"><svg><use href="#book"/></svg>术语表 <span id="termCount"></span></button><button id="trial"><svg><use href="#spark"/></svg>试译</button></div>
+</div>
+<section id="instructions" class="panel" hidden>
+<h2>连接 ChatGPT 插件</h2><p>先启动本地服务，再将以下地址填入 Translator++ 的 Target URL。</p>
+<div class="group"><code id="url">http://127.0.0.1:1500/v1/chat/completions</code><button id="copy">复制地址</button></div>
+<p>清空 System Message Template，将 Body Message Template 设为 <code>${SOURCE_TEXT}</code>。修改模型或术语后，请重新启动服务。关闭本地工作台进程也会停止服务。</p>
+</section>
+<section id="progress" class="panel" hidden><div class="row"><b id="state"></b><span id="stats"></span></div><progress value="0" max="1"></progress><div id="errors"></div></section>
+<section id="workspace" class="panel">
+<div class="row toolbar"><h2>文本预览 <span id="count">0</span></h2>
+<div class="group" id="tools" hidden><input id="search" type="search" placeholder="搜索原文或译文" aria-label="搜索文本"><select id="filter" aria-label="筛选状态"><option value="all">全部文本</option><option value="todo">待译</option><option value="ready">已有译文</option></select></div></div>
+<div id="empty">
+<svg viewBox="0 0 96 72" aria-hidden="true"><path d="M20 24v-9h9V8h22v7h21v9h6v28h-6v7H22v-7h-6V24z" fill="#4c4379"/><path fill="#a398d9" d="M36 16h34v27H36z"/><path fill="#6555a3" d="M41 22h21v3H41zm0 7h14v3H41z"/><path d="M16 28h64v26h-5v6H21v-6h-5z" fill="#7d6ccc"/><path d="M45 41h4v-4h4v4h4v4h-4v4h-4v-4h-4zM7 16h3v4h4v3h-4v4H7v-4H3v-3h4zm76 24h3v4h4v3h-4v4h-3v-4h-4v-3h4z" fill="#c9baff"/></svg>
+<strong>拖放 JSON 文件到这里</strong><p>文件只在本机打开，开始翻译后才会向模型发送文本。</p>
+</div>
+<div id="table" hidden><div class="columns"><span>#</span><span>日文原文</span><span>中文译文</span></div><div id="rows"></div>
+<div class="row pages"><p id="range"></p><div class="group"><button id="prev" aria-label="上一页">←</button><button id="next" aria-label="下一页">→</button></div></div></div>
+</section>
+</main>
+<dialog id="dialog">
+<form id="config">
+<div class="row"><h2 id="heading">模型设置</h2><button type="button" class="text" id="close" aria-label="关闭">✕</button></div>
+<div id="modelPanel">
+<label>上游服务地址<input name="endpoint" type="url" required value="http://127.0.0.1:8080/v1/chat/completions" spellcheck="false"></label>
+<div class="pairs"><label>提示词模板<select name="profile"><option value="galtransl:4">GalTransl v4</option><option value="galtransl:3.8">GalTransl v3.8</option><option value="galtransl:3.7">GalTransl v3.7</option><option value="sakura:2.0beta1">Sakura 2.0 beta 1</option><option value="sakura:1.0">Sakura 1.0</option></select></label><label>模型 ID<input name="model" required value="galtransl" spellcheck="false"></label></div>
+<label>API 密钥（可选）<input name="api_key" type="password" autocomplete="off" placeholder="仅保留在当前页面和运行中的任务内"></label>
+<div class="pairs"><label>并发数<input name="max_workers" type="number" required min="1" max="64" value="1"></label><label>历史条数<input name="context_size" type="number" required min="0" max="1000" value="0"></label>
+<label>每批句数（仅 MTool）<input name="batch_size" type="number" required min="1" max="64" value="1"></label><label>输出上限（tokens）<input name="max_tokens" type="number" required min="1" value="512"></label>
+<label>超时（秒）<input name="timeout" required type="number" min="1" max="3600" value="120"></label><label>重试次数<input name="retries" required type="number" min="0" max="9" value="2"></label></div>
+<p>模型需单独启动。使用远程地址时，游戏原文和匹配的术语会发给该服务。设置仅在当前页面有效。</p>
+</div>
+<div id="termsPanel" hidden><label>术语匹配<select name="dict_mode"><option value="Partial">按原文匹配</option><option value="Full">完整词表</option></select></label>
+<label>术语 JSON<textarea id="terms" rows="9" placeholder='{"星乃":["星乃","女主角"],"魔法使い":"魔法师"}'></textarea></label>
+<input type="file" id="termFile" accept=".json" hidden>
+<div class="group"><button type="button" id="readTerms">导入词表</button><button type="button" id="writeTerms">导出词表</button></div>
+<p>可与 SakuraTranslator 共用 JSON 词表。每个词条填入译文，或使用包含译文和备注的数组。</p></div>
+<div id="trialPanel" hidden><label>日文原文<textarea id="japanese" rows="3" maxlength="4096">「おはよう、今日はいい天気だね。」</textarea></label><label>中文译文<textarea readonly id="chinese" rows="3" placeholder="试译结果将在这里显示"></textarea></label><p>向当前上游发送一次 MTool 试译请求，不修改任务内容。</p></div>
+<p id="problem" role="alert"></p><button type="submit" class="primary" id="apply">应用设置</button>
+</form></dialog>
+</body></html>
