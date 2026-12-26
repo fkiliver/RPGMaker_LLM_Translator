@@ -5,6 +5,7 @@
 <title>RPGMaker · 翻译工作台</title>
 <link rel="stylesheet" href="/style.css">
 <script src="/review.js" defer></script>
+<script src="/model-profile.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -111,6 +112,10 @@
 <label>每批句数（仅 MTool）<input name="batch_size" type="number" required min="1" max="64" value="1"></label><label>输出上限（tokens）<input name="max_tokens" type="number" required min="1" value="512"></label>
 <label>超时（秒）<input name="timeout" required type="number" min="1" max="3600" value="120"></label><label>重试次数<input name="retries" required type="number" min="0" max="9" value="2"></label></div>
 <p>读取列表只向所填服务发送查询和已填的密钥。翻译会向该服务发送文本和相关术语。设置仅在当前页面有效。</p>
+<details class="portable"><summary>与 SakuraTranslator 共用模型预设</summary>
+<p>保存标准接口地址、协议、模型 ID 和模板。请单独配置密钥和词表。</p>
+<input type="file" accept=".json" id="modelFile" hidden>
+<div class="group"><button type="button" id="importModel">导入预设</button><button type="button" id="exportModel">导出预设</button></div></details>
 </div>
 <div id="termsPanel" hidden><label>术语匹配<select name="dict_mode"><option value="Partial">按原文匹配</option><option value="Full">完整词表</option></select></label>
 <label>术语 JSON<textarea id="terms" rows="9" placeholder='{"星乃":["星乃","女主角"],"魔法使い":"魔法师"}'></textarea></label>

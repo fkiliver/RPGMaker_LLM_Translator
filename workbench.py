@@ -31,6 +31,7 @@ HOST = "127.0.0.1"
 PORT = 1510
 BRIDGE_PORT = 1500
 ASSETS = {"index.html": "text/html", "app.js": "text/javascript", "review.js": "text/javascript",
+          "model-profile.js": "text/javascript",
           "style.css": "text/css", "art.png": "image/png"}
 
 

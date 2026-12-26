@@ -32,6 +32,7 @@ class WorkbenchAssetsTests(unittest.TestCase):
             self.assertIn('src="/app.js"', home.text)
             read("/app.js", "text/javascript")
             read("/review.js", "text/javascript")
+            read("/model-profile.js", "text/javascript")
             css = read("/style.css", "text/css")
             images = set(re.findall(r"""url\(\s*['"]?([^'")\s]+)['"]?\s*\)""", css.text))
             images = {urljoin("/style.css", src) for src in images if not src.startswith(("data:", "#"))}

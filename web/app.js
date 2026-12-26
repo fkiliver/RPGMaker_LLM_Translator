@@ -78,6 +78,25 @@ function readSettings() {
 }
 let config = readSettings();
 let panel;
+ModelProfile.attach({
+  read: () => ({
+    endpoint:field('endpoint').value.trim(), model:field('model').value.trim(),
+    profile:field('profile').value, protocol:field('api_protocol').value
+  }),
+  apply(p) {
+    if (panel !== 'modelPanel' || !$('dialog').open) return;
+    field('api_key').value = '';
+    field('endpoint').value = p.endpoint;
+    field('model').value = p.model;
+    field('api_protocol').value = p.protocol;
+    field('profile').value = p.profile;
+    resetLookup();
+    $('problem').textContent = '';
+    field('endpoint').focus();
+  },
+  download,
+  error: text => { $('problem').textContent = text; }
+});
 let discovery = 0;
 function resetLookup() {
   discovery++;

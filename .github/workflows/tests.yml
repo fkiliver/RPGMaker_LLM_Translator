@@ -31,6 +31,6 @@ jobs:
       - name: Check workbench scripts and review rules
         run: |
           node --check web/app.js
-          node --test tests/review.test.js
+          node --test tests/review.test.js tests/model-profile.test.js
       - name: Run offline tests
         run: python -X utf8 -m unittest discover -s tests -v

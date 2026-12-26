@@ -126,6 +126,9 @@ dialog .pager{font-size:13px;color:var(--muted);margin:8px 0}
 #redoBefore{color:var(--mint)}
 .flags small.same{background:#19383b;color:var(--mint)}
 #keepSource,#saveProgress{color:var(--mint);padding:6px;font-size:13px}
+.portable{font-size:14px;padding:12px 0;border-top:1px solid var(--line)}
+.portable summary{color:var(--mint);cursor:pointer}
+.portable .group{padding-top:10px}
 @media(max-width:690px){
   #quality{padding:14px;gap:10px}
   #quality [data-filter]{padding:5px 8px;font-size:12px}
