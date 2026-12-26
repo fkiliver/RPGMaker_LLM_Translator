@@ -76,6 +76,7 @@ $reply.choices[0].message.content | ConvertFrom-Json
 | --- | --- | --- |
 | `PORT` | `1500` | 仅监听 `127.0.0.1`。改变端口后同步修改插件的 Target URL |
 | `LLM_ENDPOINT` | `http://127.0.0.1:8080/v1/chat/completions` | 上游完整 HTTP(S) 地址，避免指向服务自身 |
+| `LLM_PROTOCOL` | `chat_completions` | 支持 `responses`，切换时请同时将上游地址改为对应的 `/v1/responses`。Translator++ 的 Target URL 保持原样 |
 | `LLM_MODEL` | 与 `LLM_PROMPT` 相同 | 上游识别的模型 ID 或别名 |
 | `LLM_PROMPT` | `galtransl` | `galtransl`、`sakura`、`sakura2`，见[模板选择](../README.md#地址模型和词典) |
 | `LLM_API_KEY` | 空 | 可选的上游 Bearer 密钥 |
