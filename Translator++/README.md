@@ -1,10 +1,12 @@
 # Translator++ 工作流
 
-在 Translator++ 中提取文本和回注译文，由本机 Python 服务处理提示词、上文、术语和控制符。先备份工程，选少量含换行、特殊符号和共享路径的行试译。
+在 Translator++ 中提取文本和回注译文，交给本地服务处理提示词、上文、术语和控制符。Windows x64 用户可直接使用 [v0.5.0 工作台](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.5.0/RPGMaker-Workbench-v0.5.0-win-x64.exe)，无需另装 Python。[图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/Translator--部署流程) 包含插件设置与回注步骤。
+
+**从旧版升级**　请停用旧代理，跳过旧版 `form.jsv` 的导入步骤。先备份工程，再用几行包含换行、特殊符号和共享路径的文本试译。
 
 ## 启动服务
 
-**从工作台启动**　按照[根目录说明](../README.md#本地工作台)配置上游模型、试译并启动 Translator++ 服务。工作台使用 HTTP 上游。修改设置后，请停止并重新启动服务使新配置生效。工作台只能停止自己启动的服务，退出工作台进程也会停止该服务。
+**从工作台启动**　先在[本地工作台](../README.md#本地工作台)配置上游模型并试译。切换到 **Translator++**，点 **启动服务**，再点 **复制地址**。将复制的地址粘贴到插件的 Target URL。工作台使用 HTTP 上游。修改模型或术语后，请停止并重新启动服务。工作台只能停止自己启动的服务，退出工作台进程也会停止该服务。
 
 **单独启动**　也可在安装好 Python 的环境里，从仓库根目录运行以下 PowerShell 命令。请勿在工作台已启动服务时重复占用端口 1500。
 
@@ -37,10 +39,10 @@ $reply.choices[0].message.content | ConvertFrom-Json
 
 ![Translator++ 自定义控制符](pic/1.png)
 
-如需让控制符后的数字也归入同一个占位符，可以把图中的第 2 至 4 行替换为
+如需把控制符后紧跟的数字也纳入同一个占位符，可用下面一行替换图中的第 2 至 4 行。末尾的英文逗号用于分隔下一条规则。
 
 ```js
-/(\\[a-zA-Z0-9]+(?:\[.*?\]|<.*?\>)\d*|\\[a-zA-Z\{\}\\\$\.\|<\>\^]\d*)+/gi
+/(\\[a-zA-Z0-9]+(?:\[.*?\]|<.*?>)\d*|\\[a-zA-Z{}\\$.|!<>^]\d*)+/gi,
 ```
 
 **System Message Template** 留空，**Body Message Template** 只填 `${SOURCE_TEXT}`。**Target URL** 填 `http://127.0.0.1:1500/v1/chat/completions`。这是 Translator++ 服务的地址，模型上游由工作台或 `LLM_ENDPOINT` 单独配置。
@@ -92,7 +94,7 @@ $reply.choices[0].message.content | ConvertFrom-Json
 旧版写死了模型路径和多卡进程列表。现在可以在 `Translator++` 目录通过环境变量选择本地 GGUF，按设备安装 [llama-cpp-python](https://llama-cpp-python.readthedocs.io/en/latest/)。以下示例使用已下载的模型。
 
 ```powershell
-$env:LLM_GGUF = 'D:\Models\GalTransl-v4-4B-2601-Q5_K_S.gguf'
+$env:LLM_GGUF = 'D:\Models\Galtransl-v4-4B-2601-Q5_K_S.gguf'
 $env:LLM_PROMPT = 'galtransl'
 $env:LLM_WORKERS = '1'
 python api.py
