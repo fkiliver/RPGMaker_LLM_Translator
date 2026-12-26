@@ -1,6 +1,5 @@
 """Translator++ 的本地 Chat Completions 批量翻译服务。"""
 
-from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, closing
 import json
@@ -12,6 +11,8 @@ from fastapi import FastAPI, HTTPException, Request
 import uvicorn
 
 from llm import HTTPBackend, TranslationError, create_backend, read_dictionary, translate, worker_count
+from Mtool.context import Window
+from Mtool.game_text import tokens, visible
 
 # 全局字典，只会将相关项传入模型。
 global_dicts = [
@@ -30,8 +31,10 @@ def port():
 async def lifespan(app):
     state = app.state
     state.history = int(os.getenv("LLM_HISTORY", "3"))
-    if state.history < 0:
-        raise ValueError("LLM_HISTORY 不可为负数")
+    state.mode = os.getenv("LLM_HISTORY_MODE","all")
+    state.chars = int(os.getenv("LLM_HISTORY_CHARS","1024"))
+    if not 0 <= state.history <= 1000 or state.mode not in ("all","smart") or not 16 <= state.chars <= 32768:
+        raise ValueError("请检查 LLM_HISTORY、LLM_HISTORY_MODE、LLM_HISTORY_CHARS")
     state.workers = worker_count()
     state.terms = read_dictionary(global_dicts)
     with closing(create_backend()) as backend:
@@ -48,26 +51,66 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
-_SG = re.compile(r"<SG[^:>]*(?::(?P<value>[^>]*))?>")
+_SG = re.compile(r"<SG[^:>\r\n<]*[:>]")
+
+
+def _fields(data):
+    # Only '>' outside a tag, call, quoted template or interpolated expression closes the field.
+    if "<SG" not in data:
+        return
+    spans = iter(tokens(data))
+    protected = next(spans, None)
+    pos = 0
+    while pos < len(data):
+        while protected and pos >= protected.end:
+            protected = next(spans, None)
+        if protected and pos >= protected.start:
+            pos = protected.end
+            continue
+        start = _SG.match(data, pos)
+        if not start:
+            pos += 1
+            continue
+        pos = start.end()
+        if start[0].endswith(">"):
+            yield pos-1, pos-1
+            continue
+        value = pos
+        while pos < len(data):
+            while protected and pos >= protected.end:
+                protected = next(spans, None)
+            if protected and pos >= protected.start:
+                pos = protected.end
+            elif data[pos] == ">":
+                yield value, pos
+                pos += 1
+                break
+            else:
+                pos += 1
+        else:
+            raise TranslationError("SG 标签未闭合，请检查原文")
 
 
 def data_translate(state, data, history):
-    """SG 格式只翻译值，保留标签名、冒号及标签外的文本。"""
-    def run(text):
-        return translate(state.backend, text, history, (), state.terms)
-
-    def replace(match):
-        value = match["value"]
-        if not value:
-            return match.group()
-        result = run(value)
-        if ">" in result:
+    fields = list(_fields(data))
+    if not fields:
+        return translate(state.backend, data, history, (), state.terms)
+    out, pos = [], 0
+    for start, end in fields:
+        value = data[start:end]
+        result = translate(state.backend, value, history, (), state.terms) if value else value
+        if ">" in visible(result):
             raise TranslationError("译文中出现了额外的 SG 标签结束符")
-        return match.group()[:-len(value) - 1] + result + ">"
+        out.extend((data[pos:start], result))
+        pos = end
+    return "".join(out) + data[pos:]
 
-    if _SG.search(data):
-        return _SG.sub(replace, data)
-    return run(data)
+
+def _history_text(text):
+    fields = list(_fields(text))
+    if not fields:
+        return text
+    return "\n".join(text[a:b] for a,b in fields if a != b)
 
 
 def _parse_batch(body):
@@ -91,16 +134,17 @@ def batch_translate(body: dict, request: Request):
         raise HTTPException(415, "请使用 application/json")
     rows = _parse_batch(body)
     state = request.app.state
-    history = deque(maxlen=state.history)
+    history = Window(state.history, state.mode, state.chars)
     results = []
-    # 一组任务共享已完成组的真实译文，后续请求不会读到本批内容。
-    for start in range(0, len(rows), state.workers):
-        group = rows[start:start + state.workers]
-        context = tuple(history)
-        futures = [state.executor.submit(data_translate, state, row, context) for row in group]
+    # Requests never share history. A story turn depends on the previous translation.
+    width = 1 if state.mode == "smart" and state.history else state.workers
+    for start in range(0, len(rows), width):
+        group = rows[start:start + width]
+        futures = [state.executor.submit(data_translate, state, row, history.for_text(row)) for row in group]
         for row, future in zip(group, futures):
             try:
                 result = future.result()
+                history.add(_history_text(row), _history_text(result))
             except TranslationError as exc:
                 for pending in futures:
                     pending.cancel()
@@ -108,8 +152,6 @@ def batch_translate(body: dict, request: Request):
                 logging.warning(detail)
                 raise HTTPException(502, detail) from None
             results.append(result)
-            if result != row:
-                history.append((row, result))
     content = json.dumps(results, ensure_ascii=False)
     return {"choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": "stop"}]}
 

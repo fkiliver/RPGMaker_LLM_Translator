@@ -16,7 +16,8 @@ import httpx
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.append(str(Path(__file__).resolve().parents[1]))
 from Mtool import responses_api
-from Mtool.game_text import CONTROLS as _CONTROL, RESOURCE, needs_translation as contains_japanese
+from Mtool.game_text import BREAK, needs_translation as contains_japanese, tokens
+from Mtool.glossary import Glossary, Term, Protection
 
 
 class TranslationError(Exception):
@@ -209,23 +210,16 @@ def worker_count():
     return count
 
 
+def _entries(items):
+    for item in items:
+        yield Term(item["src"], item["dst"], item.get("info",""), item.get("lock",False))
+
+
 def read_dictionary(fallback):
-    """允许与 SakuraTranslator 共用 JSON 字典，未设置时保留脚本内的术语表。"""
     raw = os.getenv("LLM_DICT", "").strip()
-    if not raw:
-        return fallback
-    data = json.loads(raw)
-    if not isinstance(data, dict):
-        raise ValueError("LLM_DICT 应为 JSON 对象")
-    terms = []
-    for source, entry in data.items():
-        if isinstance(entry, str):
-            entry = [entry]
-        if (not source.strip() or not isinstance(entry, list) or len(entry) not in (1, 2)
-                or not all(isinstance(item, str) for item in entry) or not entry[0].strip()):
-            raise ValueError("LLM_DICT 每项应有非空原文，以及译文或 [译文, 备注]")
-        terms.append({"src": source, "dst": entry[0], "info": entry[1] if len(entry) > 1 else ""})
-    return terms
+    if raw:
+        return Glossary.from_dict(json.loads(raw))
+    return Glossary(_entries(fallback))
 
 
 def create_backend(default_prompt="galtransl"):
@@ -241,47 +235,44 @@ def create_backend(default_prompt="galtransl"):
     )
 
 
-_BREAK = re.compile(r"\r\n?|\n")
-
-
-def _layout(text):
-    return [(bool(line.strip()), _CONTROL.findall(line), line if RESOURCE.search(line.strip()) else None)
-            for line in _BREAK.split(text)]
-
-
 @lru_cache(maxsize=1024)
-def _translate_checked(llm, text, history, glossary):
-    """只缓存校验通过的结果。每行的控制符顺序、空行和原换行符都应保持。"""
-    counter = 0
+def _translate_checked(llm, text, history, terms):
+    # Terms are immutable values. Changing the dictionary or history invalidates a cached translation.
+    glossary = Glossary(terms)
+    counter = 1
     for _ in range(llm.retries + 1):
-        mapping = {}
-
-        def protect(match):
-            nonlocal counter
-            counter += 1
-            key = f"控制符【{counter}】"
-            mapping[key] = match.group()
-            return key
-
-        masked = _CONTROL.sub(protect, text)
-        terms = "".join(f"{key}->{key}\n" for key in mapping) + glossary
-        result = llm.complete(llm.request(masked, history, terms.rstrip()))
-        if _layout(masked) == _layout(result):
-            restored = _CONTROL.sub(lambda match: mapping[match.group()], result)
-            if _layout(text) == _layout(restored):
-                endings = iter(_BREAK.findall(text))
-                return _BREAK.sub(lambda _: next(endings), restored)
+        try:
+            plan = Protection(text, glossary, protect_all=True, start=counter)
+        except ValueError as error:
+            raise TranslationError(str(error)) from None
+        counter = plan.next
+        if not contains_japanese(plan.masked):
+            result = plan.masked
+        else:
+            hints = plan.hints(plan.masked)
+            hints.extend(term.line() for term in terms if not term.lock)
+            result = llm.complete(llm.request(plan.masked, history, "\n".join(hints)))
+        try:
+            if len(BREAK.findall(plan.masked)) != len(BREAK.findall(result)):
+                continue
+            endings = iter(BREAK.findall(plan.masked))
+            return plan.restore(BREAK.sub(lambda _: next(endings), result))
+        except ValueError:
+            continue
     raise TranslationError(f"尝试 {llm.retries + 1} 次后，控制符或行结构仍与原文不一致")
 
 
 def translate(llm, text, history=(), local_dicts=(), global_dicts=()):
-    """支持列表、生成器和元组，按相关术语内容而非对象标识缓存。"""
     if not contains_japanese(text):
         return text
-    # Mixed records can contain both dialogue and asset names. Never send resource lines for translation.
-    if any(RESOURCE.search(line.strip()) for line in _BREAK.split(text)):
-        local_dicts, global_dicts = tuple(local_dicts), tuple(global_dicts)
-        return re.sub(r"[^\r\n]+", lambda match: translate(llm, match.group(), history, local_dicts, global_dicts), text)
-    terms = list(local_dicts)
-    terms.extend(item for item in global_dicts if llm.full_dictionary or item["src"] in text)
-    return _translate_checked(llm, text, tuple(history), _get_glossary(terms))
+    local = tuple(_entries(local_dicts))
+    glossary = global_dicts if isinstance(global_dicts, Glossary) else Glossary(_entries(global_dicts))
+    if local:
+        glossary = Glossary((*glossary.entries, *local))
+    # Preserve resource rows in mixed records without breaking a multi-line embedded expression.
+    if any(t.kind == "resource" for t in tokens(text)) and not any(
+            t.kind != "break" and BREAK.search(text, t.start, t.end) for t in tokens(text)):
+        return re.sub(r"[^\r\n]+", lambda m: translate(llm, m[0], history, (), glossary), text)
+    selected = glossary.entries if llm.full_dictionary else (
+        *local, *(term for _, _, term in glossary.matches(text)))
+    return _translate_checked(llm, text, tuple(history), tuple(dict.fromkeys(selected)))

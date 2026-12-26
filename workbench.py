@@ -24,6 +24,8 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 import uvicorn
 
 from Mtool.main import build_config, run_data
+from Mtool.context import Window
+from Mtool.glossary import Glossary
 from Mtool.translator import TranslationError, needs_translation, translate_text
 
 ROOT = Path(__file__).resolve().parent
@@ -32,6 +34,7 @@ PORT = 1510
 BRIDGE_PORT = 1500
 ASSETS = {"index.html": "text/html", "app.js": "text/javascript", "review.js": "text/javascript",
           "model-profile.js": "text/javascript",
+          "game-text.js": "text/javascript",
           "style.css": "text/css", "art.png": "image/png"}
 
 
@@ -50,6 +53,8 @@ class Options(BaseModel):
     timeout: int = Field(120, ge=1, le=3600)
     max_workers: int = Field(1, ge=1, le=64)
     context_size: int = Field(0, ge=0, le=1000)
+    context_mode: Literal["all", "smart"] = "all"
+    context_chars: int = Field(1024, ge=16, le=32768)
     max_tokens: int = Field(512, ge=1)
     batch_size: int = Field(1, ge=1, le=64)
     retries: int = Field(2, ge=0, le=9)
@@ -71,10 +76,10 @@ class Options(BaseModel):
             raise HTTPException(422, "请填写无内嵌凭据的完整 HTTP(S) 模型地址") from None
         if not config["model"] or any(ord(c) < 33 or ord(c) > 126 for c in config["api_key"]):
             raise HTTPException(422, "请检查模型名称和 API 密钥格式")
-        for key, value in self.glossary.items():
-            values = value if isinstance(value, list) else [value]
-            if not key.strip() or len(values) not in (1, 2) or not values[0].strip():
-                raise HTTPException(422, "词典每一项需要原文、译文，可选一条备注")
+        try:
+            Glossary.from_dict(self.glossary)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
         return config
 
     def mtool(self):
@@ -87,6 +92,16 @@ class Options(BaseModel):
 class Trial(BaseModel):
     config: Options
     text: str = Field("こんにちは", min_length=1, max_length=4096)
+    history: list[tuple[str, str]] = Field(default_factory=list, max_length=1000)
+
+
+class HistoryPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str
+    rows: list[tuple[str, str | None]] = Field(max_length=5000)
+    context_size: int = Field(ge=0, le=1000)
+    context_mode: Literal["all", "smart"]
+    context_chars: int = Field(ge=16, le=32768)
 
 
 class ModelLookup(BaseModel):
@@ -177,7 +192,8 @@ def serve_bridge(listener, settings, glossary):
     api.global_dicts = []
     for source, entry in glossary.items():
         fields = [entry] if isinstance(entry, str) else entry
-        api.global_dicts.append({"src": source, "dst": fields[0], "info": fields[1] if len(fields) == 2 else ""})
+        api.global_dicts.append({"src": source, "dst": fields[0], "info": fields[1] if len(fields) >= 2 else "",
+                                 "lock": len(fields) == 3 and fields[2] == "lock"})
 
     server = uvicorn.Server(uvicorn.Config(api.app, host=HOST, port=int(settings["PORT"]), access_log=False))
 
@@ -226,6 +242,7 @@ class Bridge:
                         LLM_PROTOCOL=c["api_protocol"],
                         LLM_MODEL=c["model"], LLM_API_KEY=c["api_key"], LLM_TIMEOUT=str(c["timeout"]),
                         LLM_WORKERS=str(c["max_workers"]), LLM_HISTORY=str(c["context_size"]),
+                        LLM_HISTORY_MODE=c["context_mode"], LLM_HISTORY_CHARS=str(c["context_chars"]),
                         LLM_DICT_MODE=c["dict_mode"], LLM_MAX_TOKENS=str(c["max_tokens"]),
                         LLM_RETRIES=str(c["retries"]))
         with self.lock:
@@ -302,12 +319,21 @@ async def invalid(request, error):
     return JSONResponse({"detail": "请检查输入的 JSON、模型设置及参数范围"}, 422)
 
 
+@app.post("/api/context")
+def history_preview(body: HistoryPreview):
+    """Project the selected history locally. No provider URL or API key is needed."""
+    window = Window(body.context_size, body.context_mode, body.context_chars)
+    for source, translation in body.rows:
+        window.add(source, translation)
+    return {"history": window.for_text(body.text)}
+
+
 @app.post("/api/test")
 def trial(body: Trial):
-    if not any(needs_translation(line) for line in body.text.splitlines()):
+    if not needs_translation(body.text):
         raise HTTPException(422, "请用日文台词试译")
     try:
-        return {"translation": translate_text(body.text, body.config.mtool())}
+        return {"translation": translate_text(body.text, body.config.mtool(), body.history)}
     except TranslationError as error:
         raise HTTPException(502, str(error)) from None
 

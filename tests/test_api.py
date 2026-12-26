@@ -84,6 +84,25 @@ class APITests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("历史翻译", prompts[2])
             self.assertNotIn("SG", prompts[2])
 
+    async def test_sg_nested_call_and_locked_name(self):
+        requests = []
+
+        def model(request):
+            prompt = json.loads(request.content)["messages"][-1]["content"]
+            requests.append(prompt)
+            return response(prompt.splitlines()[-1].replace("だよ", "哦"))
+
+        async with self.client(model, LLM_HISTORY_MODE="smart", LLM_WORKERS="3",
+                               LLM_DICT='{"星乃":["星野","角色","lock"]}') as client:
+            source = '<SG文:星乃「${level > 2 ? fn(`月${x}`) : 0}だよ」>'
+            result = await client.post("/v1/chat/completions", json=batch([source,"「次だよ」"]))
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertEqual(json.loads(result.json()["choices"][0]["message"]["content"]),
+                             [source.replace("星乃","星野").replace("だよ","哦"),"「次哦」"])
+            self.assertEqual(len(requests),2)
+            self.assertNotIn("level",str(requests))
+            self.assertIn("历史翻译：星野",requests[1])
+
     async def test_order_and_completed_group_context(self):
         prompts = {}
 

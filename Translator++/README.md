@@ -83,7 +83,9 @@ $reply.choices[0].message.content | ConvertFrom-Json
 | `LLM_TIMEOUT` | `120` | HTTP 超时秒数 |
 | `LLM_WORKERS` | `2` | 所有请求共享的翻译线程数，至少 1 |
 | `LLM_HISTORY` | `3` | 本批已完成组中最多参考多少条原译文，0 关闭。批次间不共享上文 |
-| `LLM_DICT` | 脚本内的 `global_dicts` | JSON 词典，例 `{"七海":["七海","人名"]}`，设为 `{}` 清空 |
+| `LLM_HISTORY_MODE` | `all` | `smart` 开启历史后按顺序处理剧情，过滤短菜单，遇章节标记清空 |
+| `LLM_HISTORY_CHARS` | `1024` | 原译合计字符上限，保留完整句对 |
+| `LLM_DICT` | 脚本内的 `global_dicts` | JSON 词典，例 `{"七海":["七海","人名","lock"]}`，省略第三项则只提示译名，设为 `{}` 清空 |
 | `LLM_DICT_MODE` | `Partial` | `Partial` 按原文匹配，`Full` 全量传入 |
 | `LLM_MAX_TOKENS` | `512` | 每次推理的最大输出 token 数 |
 | `LLM_RETRIES` | `2` | 行结构或控制符校验的额外重试次数，0 至 9 |

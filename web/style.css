@@ -165,3 +165,15 @@ dialog .pager{font-size:13px;color:var(--muted);margin:8px 0}
 .banner:before{background:linear-gradient(to top,transparent calc(var(--art-height) * .74),#282047 var(--art-height))}
 #bridgeHero h1{font-size:clamp(21px,6.5vw,25px)}
 .banner p{width:100%;font-size:13px}h1{font-size:25px}.banner .group{margin-top:14px}.banner button{padding:10px 12px;font-size:14px}.bar{padding:12px 0 17px}.group{gap:8px;flex-wrap:wrap}button{padding:10px 11px}.toolbar,.pages,#instructions,#progress{padding:15px}.toolbar input{width:58%}#table>.columns{display:none}.columns{grid-template-columns:28px minmax(0,1fr);padding:12px;gap:8px}.columns textarea{grid-column:2}.logo{font-size:17px}#project h2{max-width:85vw}#empty{padding:28px 16px 40px}#project .group{gap:6px}#project button{font-size:13px;padding:9px 10px}dialog{padding:16px}}
+#termEditor{padding:14px 14px 0;background:#151725;border:1px solid var(--line);border-radius:12px;margin-bottom:14px}
+#termEditor .row{flex-wrap:wrap;gap:6px}
+#termResult{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.checkLine{display:flex;align-items:center;gap:9px;cursor:pointer;margin:0;min-width:0}
+.checkLine input{accent-color:var(--mint);width:16px;height:16px;margin:0;padding:0;flex:none}
+#historyGuide{font-size:12px;margin:10px 0;color:var(--muted)}
+#historyChoices{max-height:24dvh;overflow:auto}
+#historyChoices label{padding:8px 5px;border-top:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+#historyChoices label:has(:checked){color:var(--mint)}
+#historyChoices label:hover{background:#ffffff06}
+#historyPanel{margin-bottom:6px}
+#redoSource,#redoBefore{overflow-wrap:anywhere}

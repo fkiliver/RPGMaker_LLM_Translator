@@ -18,6 +18,18 @@ import workbench
 
 
 class WorkbenchAssetsTests(unittest.TestCase):
+    def test_local_context_requires_no_model_and_removes_scripts(self):
+        body = {"context_size": 3, "context_mode": "smart", "context_chars": 80,
+                "text": "「次だ」", "rows": [["「朝だ」","「早晨」"], ["#scene 2",None], ["設定","设置"],
+                    ["「${f(1)}雨だ」","「${f(1)}下雨了」"], ["「星乃」","「星野」"]]}
+        with TestClient(workbench.app, base_url="http://127.0.0.1:1510") as client:
+            with patch("workbench.translate_text") as translate:
+                result = client.post("/api/context",json=body)
+                self.assertEqual(result.json()["history"],[["「 雨だ」","「 下雨了」"],["「星乃」","「星野」"]])
+                translate.assert_not_called()
+                body["context_mode"] = "unknown"
+                self.assertEqual(client.post("/api/context",json=body).status_code,422)
+
     def test_home_and_local_artwork(self):
         with TestClient(workbench.app, base_url="http://127.0.0.1:1510") as client:
             def read(path, media_type):
@@ -31,6 +43,7 @@ class WorkbenchAssetsTests(unittest.TestCase):
             self.assertIn('href="/style.css"', home.text)
             self.assertIn('src="/app.js"', home.text)
             read("/app.js", "text/javascript")
+            read("/game-text.js", "text/javascript")
             read("/review.js", "text/javascript")
             read("/model-profile.js", "text/javascript")
             css = read("/style.css", "text/css")

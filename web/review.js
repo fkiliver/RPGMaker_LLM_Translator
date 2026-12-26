@@ -4,9 +4,8 @@
 const Review = (() => {
   // Keep these in sync with Mtool/game_text.py. Paths are checked per line, even inside dialogue.
   const resource = /(?:^|[/\\])(?:audio|img|movies|fonts|pictures|bgm|bgs|se|me)[/\\]|\.(?:[a-z0-9]{3}|jpeg|webp|webm|rpgmvp|rpgmvo|rpgmvm|ogg_|png_|m4a_)$/i;
-  const japanese = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f]/;
+  const syntax = typeof module === 'undefined' ? GameSyntax : require('./game-text.js');
   const kana = /[ぁ-ゖァ-ヺｦ-ﾟ]/;
-  const controls = /控制符【\d+】|\\(?:[a-z0-9]+(?:\[[^\]\r\n]*\]|<[^>\r\n]*>)|[a-z]+|[{}\\$.|<>^!])|\$(?:\{dat\[\d+\]\}|dat\[\d+\])|%(?:\d+\$)?[-+0]?\d*(?:\.\d+)?[sdifux]|%\d+|\{\d+(?:[,:][^{}\r\n]*)?\}|<\/?(?:color|size|b|i|u|ruby|br)(?=[\s=>/])[^<>\r\n]*>/gi;
   const breaks = /\r\n|\n|\r/;
   const labels = {
     control:'控制符变化', lines:'换行变化', path:'资源路径变化', invalid:'异常输出',
@@ -14,12 +13,17 @@ const Review = (() => {
   };
   const hard = new Set(['control','lines','path','invalid']);
   const ready = (s,t) => Boolean(t?.trim() && s !== t);
-  const needs = s => s.split(breaks).some(l => japanese.test(l) && !resource.test(l.trim()));
+  const needs = (s,parsed=syntax.scan(s)) => {
+    if (!syntax.japanese.test(s)) return false;
+    const plain=parsed.plain.split(breaks);
+    return s.split(breaks).some((line,i) => !resource.test(line.trim()) &&
+      (syntax.japanese.test(plain[i]) || parsed.broken));
+  };
   const unsafe = flags => flags.some(f => hard.has(f));
 
-  function structure(source, target) {
+  function structure(source,target,left=syntax.scan(source),right=syntax.scan(target)) {
     const issues = new Set();
-    if (/<\/?think>|\0/i.test(target)) issues.add('invalid');
+    if (left.broken || right.broken || /<\/?think>|\0/i.test(target)) issues.add('invalid');
     const a = source.split(breaks), b = target.split(breaks);
     const same = (l,r) => l.length === r.length && l.every((v,i) => v === r[i]);
     if (!same(source.match(/\r\n|\r|\n/g) || [],target.match(/\r\n|\r|\n/g) || []) ||
@@ -27,36 +31,30 @@ const Review = (() => {
     for (let i=0; i<Math.max(a.length,b.length); i++) {
       const s = a[i] || '', t = b[i] || '';
       if ((resource.test(s.trim()) || resource.test(t.trim())) && s !== t) issues.add('path');
-      if (!same(s.match(controls) || [], t.match(controls) || [])) issues.add('control');
     }
+    const controls = info => info.controls.map(c=>/^[\r\n]/.test(c)?'\n':c);
+    if ((left.controls.some(c=>!/^[\r\n]/.test(c)) || right.controls.some(c=>!/^[\r\n]/.test(c))) &&
+        !same(controls(left), controls(right))) issues.add('control');
     return [...issues];
   }
 
-  // Compare only source-side glossary matches, using a prefix index for large dictionaries.
   function checker(dict) {
-    const terms = new Map();
-    for (const [source,value] of Object.entries(dict)) {
-      const first = source[0];
-      if (!terms.has(first)) terms.set(first,[]);
-      terms.get(first).push([source,Array.isArray(value) ? value[0] : value]);
-    }
+    const lookup = syntax.dictionary(dict);
     return (source,target,confirmed=false) => {
-      if (confirmed && source === target && needs(source)) {
-        const flags = kana.test(source.replace(controls,'')) ? ['kana'] : [];
+      const left = syntax.scan(source);
+      const translate = needs(source,left);
+      if (confirmed && source === target && translate) {
+        const flags = kana.test(left.plain) ? ['kana'] : [];
         return {state:'ready',identical:true,flags};
       }
-      const state = !needs(source) ? 'skip' : ready(source,target) ? 'ready' : 'todo';
-      if (!ready(source,target)) return {state, flags:[]};
-      const flags = structure(source,target);
-      if (state !== 'skip' && kana.test(target.split(breaks).filter(s => !resource.test(s.trim())).join('').replace(controls,'')))
+      const state = !translate ? 'skip' : ready(source,target) ? 'ready' : 'todo';
+      if (!ready(source,target)) return {state, flags:left.broken && translate ? ['invalid'] : []};
+      const right = syntax.scan(target);
+      const flags = structure(source,target,left,right);
+      if (state !== 'skip' && kana.test(right.plain.split(breaks).filter(s => !resource.test(s.trim())).join('')))
         flags.push('kana');
-      let term;
-      if (terms.size && state !== 'skip') {
-        for (let i=0; i<source.length && !term; i++) {
-          term = terms.get(source[i])?.find(([key,val]) => source.startsWith(key,i) && !target.includes(val));
-        }
-        if (term) flags.push('term');
-      }
+      const term=state==='skip' ? null : syntax.missed(left,right,lookup);
+      if (term) flags.push('term');
       return {state,flags,term};
     };
   }

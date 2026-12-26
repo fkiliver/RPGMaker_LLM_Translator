@@ -39,13 +39,28 @@ function parseMap(raw) {
 
 function readTerms(raw) {
   const terms = parseMap(raw.trim() || '{}');
-  for (const [key, val] of Object.entries(terms)) {
-    const parts = Array.isArray(val) ? val : [val];
-    if (!key.trim() || ![1,2].includes(parts.length) || parts.some(v => typeof v !== 'string') || !parts[0].trim())
-      throw Error('术语需包含原文和译文，可加一项备注。');
-  }
+  for (const [key,val] of Object.entries(terms)) GameSyntax.validate(key,val);
   return terms;
 }
+function clearTerm() {
+  for (const id of ['termKey','termTarget','termNote']) $(id).value = '';
+  $('lockTerm').checked = true;
+  $('termResult').textContent = '锁定后将直接还原指定译名。普通术语只给模型作参考。';
+}
+$('saveTerm').onclick = () => {
+  try {
+    const terms = readTerms($('terms').value);
+    const key = $('termKey').value.trim(), target = $('termTarget').value.trim(), note = $('termNote').value.trim();
+    const value = $('lockTerm').checked ? [target,note,'lock'] : note ? [target,note] : target;
+    GameSyntax.validate(key,value);
+    if (Object.hasOwn(terms,key) && !confirm('替换词表中已有的「'+key+'」？')) return;
+    $('terms').value = JSON.stringify({...terms,[key]:value},null,2);
+    clearTerm();
+    $('problem').textContent = '';
+    $('termResult').textContent = '已写入 '+key+' → '+target+'。应用设置后生效。';
+    $('termKey').focus();
+  } catch (error) { $('problem').textContent = error.message; }
+};
 $('readTerms').onclick = () => $('termFile').click();
 $('termFile').onchange = async event => {
   const file = event.target.files[0];
@@ -146,6 +161,7 @@ function showModel() {
 }
 function modal(name) {
   panel = name;
+  clearTerm();
   for (const id of ['modelPanel','termsPanel','trialPanel']) show(id,id === panel);
   field('profile').value = config.model_type + ':' + config.model_version;
   for (const el of form.querySelectorAll('[name]')) {
@@ -168,6 +184,8 @@ form.onsubmit = async event => {
   $('problem').textContent = '';
   if (panel !== 'trialPanel') {
     try {
+      if (panel === 'termsPanel' && ['termKey','termTarget','termNote'].some(id=>$(id).value.trim()))
+        throw Error('还有未写入的词条，请先点「写入词表」或清空这几个输入框。');
       config = readSettings();
       showModel();
       if (data && !busy) { refreshChecks(); render(); }
@@ -494,10 +512,56 @@ $('undoReuse').onclick = () => {
   message('已撤销 ' + changed + ' 条复用结果，保留了后续手工修改。',true);
 };
 
+
+async function chooseHistory(current,index) {
+  const {context_size, context_mode, context_chars} = config;
+  const choices = $('historyChoices');
+  choices.replaceChildren();
+  show('historyPanel',context_size > 0);
+  $('historyPanel').open = false;
+  if (!context_size) return;
+  $('requestRedo').disabled = true;
+  const summary = $('historySummary');
+  summary.textContent = '正在本机筛选上文…';
+  $('historyGuide').textContent = '仅在请求重译时带入选中的句子。';
+  const rows = keys.slice(Math.max(0,index-5000),index).map(key => [key,data[key]]);
+  try {
+    const {history} = await api('context',{text:current.source,rows,context_size,context_mode,context_chars});
+    if (current !== candidate) return;
+    const gal = config.model_type === 'galtransl';
+    const redraw = () => {
+      const selected = current.pairs.filter(item=>item.box.checked).length;
+      summary.textContent = history.length ? '本次上文 · 已选 ' + selected + ' / ' + history.length :
+        '未找到适用上文 · 仅重译本句';
+    };
+    for (const pair of history) {
+      const label = document.createElement('label'), box = document.createElement('input');
+      label.className = 'checkLine';
+      box.type = 'checkbox';
+      box.checked = true;
+      box.onchange = redraw;
+      const line = document.createElement('span');
+      line.textContent = gal ? pair[1] : pair.join('\n');
+      label.append(box,line);
+      choices.append(label);
+      current.pairs.push({box,pair});
+    }
+    $('historyGuide').textContent = history.length
+      ? (gal ? 'GalTransl 只带入勾选的译文。' : 'Sakura 带入勾选的原文和译文。') + '取消勾选即可排除无关对白。'
+      : '仅从前 5000 条内选取已完成、格式有效且符合当前设置的句子。';
+    $('historyPanel').open = history.length > 0;
+    redraw();
+  } catch {
+    if (current === candidate) summary.textContent = '上文预览失败 · 仅重译本句';
+  } finally {
+    if (current === candidate) $('requestRedo').disabled = false;
+  }
+}
+
 let candidate;
 function compare(index) {
   const source = keys[index];
-  candidate = {source};
+  candidate = {source,pairs:[]};
   $('compareHeading').textContent = '重译第 ' + (index+1) + ' 条';
   $('redoSource').textContent = source;
   $('redoBefore').textContent = data[source] || '待译';
@@ -505,7 +569,8 @@ function compare(index) {
   $('redoAfter').value = '';
   $('redoAfter').readOnly = false;
   $('requestRedo').disabled = false;
-  $('redoNote').textContent = '请求时仅发送本条原文和配置的术语，不带上文。采用前会保留现有译文。';
+  $('redoNote').textContent = (config.context_size ? '' : '上文已关闭，可在模型设置中调整。') + '采用前保留当前译文。';
+  chooseHistory(candidate,index);
   $('acceptRedo').disabled = true;
   $('compareDialog').showModal();
 }
@@ -517,7 +582,7 @@ function validateCandidate() {
 }
 $('redoAfter').oninput = validateCandidate;
 $('closeCompare').onclick = () => $('compareDialog').close();
-$('compareDialog').onclose = () => { candidate = null; };
+$('compareDialog').onclose = () => { candidate = null; $('historyChoices').replaceChildren(); };
 $('keepSource').onclick = () => {
   const {source} = candidate;
   if (identical.has(source)) identical.delete(source);
@@ -535,7 +600,9 @@ $('requestRedo').onclick = async () => {
   $('requestRedo').disabled = $('acceptRedo').disabled = $('redoAfter').readOnly = true;
   $('redoNote').textContent = '正在请求模型…';
   try {
-    const result = await api('test',{config,text:current.source});
+    const history = current.pairs.filter(item=>item.box.checked).map(item=>item.pair);
+    for (const {box} of current.pairs) box.disabled = true;
+    const result = await api('test',{config,text:current.source,history});
     if (candidate !== current) return;
     $('redoAfter').value = result.translation;
     validateCandidate();
@@ -545,7 +612,10 @@ $('requestRedo').onclick = async () => {
       $('redoNote').textContent = error.message;
     }
   } finally {
-    if (candidate === current) $('requestRedo').disabled = $('redoAfter').readOnly = false;
+    if (candidate === current) {
+      $('requestRedo').disabled = $('redoAfter').readOnly = false;
+      for (const {box} of current.pairs) box.disabled = false;
+    }
   }
 };
 $('acceptRedo').onclick = () => {

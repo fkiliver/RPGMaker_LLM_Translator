@@ -91,3 +91,22 @@ test('new and deleted keys never leak into an update, and the second import is i
   assert.equal(current.__proto__,'');
   assert(!Object.hasOwn(current,'古い'));
 });
+
+const syntax = require('../web/game-text.js');
+
+test('shared corpus keeps nested code opaque and display text editable', () => {
+  for (const [source,expected] of require('./game-syntax.json')) {
+    const result = syntax.scan(source);
+    assert.equal(result.broken,false,source);
+    assert.deepEqual(result.controls.filter(s=>!/^[\r\n]/.test(s)),expected,source);
+  }
+  assert.equal(syntax.scan('月${fn(2)').broken,true);
+});
+test('term matching skips calls, selects longest names and counts pins', () => {
+  const lookup = syntax.dictionary({'星':'星星','星乃':['星野','女主角','lock'],'ミカ':'美嘉','HP':'体力'});
+  const input = syntax.scan('星乃と星乃とﾐｶとPHP${fn("星")}');
+  assert.deepEqual(lookup(input).map(x=>x[0]),['星乃','星乃','ミカ']);
+  assert.deepEqual(syntax.missed(input,syntax.scan('星野和美嘉'),lookup),['星乃','星野']);
+  assert.equal(syntax.missed(input,syntax.scan('星野和星野和美嘉'),lookup),null);
+  assert.throws(()=>syntax.validate('星乃',['${fn()}','','lock']));
+});

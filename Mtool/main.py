@@ -13,9 +13,13 @@ from urllib.parse import urlsplit
 from tqdm import tqdm
 
 if __package__:
+    from .context import Window, boundary, story
+    from .glossary import Glossary
     from .task_file import Rows, TaskFile, atomic_write
     from .translator import TranslationError, needs_translation, translate_batch, translate_text
 else:
+    from context import Window, boundary, story
+    from glossary import Glossary
     from task_file import Rows, TaskFile, atomic_write
     from translator import TranslationError, needs_translation, translate_batch, translate_text
 
@@ -33,23 +37,13 @@ DEFAULTS = {
     "save_frequency": 100,
     "max_workers": 1,
     "context_size": 0,
+    "context_mode": "all",
+    "context_chars": 1024,
     "max_tokens": 512,
     "timeout": 120,
     "retries": 2,
     "batch_size": 1,
 }
-
-
-def _terms(data):
-    if not isinstance(data, dict):
-        raise ValueError("dict 应为 JSON 对象")
-    for source, value in data.items():
-        if isinstance(value, str):
-            value = [value]
-        if not isinstance(value, list) or not value or not all(isinstance(v, str) for v in value):
-            raise ValueError("字典值应为译文或 [译文, 说明]")
-        info = f" #{value[1]}" if len(value) > 1 and value[1] else ""
-        yield source, f"{source}->{value[0]}{info}"
 
 
 def build_config(settings, use_env=True):
@@ -63,6 +57,7 @@ def build_config(settings, use_env=True):
             ("LLM_PROTOCOL", "api_protocol", str),
             ("LLM_API_KEY", "api_key", str), ("LLM_TIMEOUT", "timeout", float),
             ("LLM_WORKERS", "max_workers", int), ("LLM_HISTORY", "context_size", int),
+            ("LLM_HISTORY_MODE", "context_mode", str), ("LLM_HISTORY_CHARS", "context_chars", int),
         ):
             if os.getenv(key):
                 config[field] = convert(os.environ[key])
@@ -95,6 +90,7 @@ def build_config(settings, use_env=True):
     for name, minimum, maximum in (
         ("max_workers", 1, 64), ("batch_size", 1, 64), ("retries", 0, 10),
         ("context_size", 0, 1000), ("save_frequency", 1, sys.maxsize),
+        ("context_chars", 16, 32768),
         ("max_tokens", 1, sys.maxsize),
     ):
         value = config[name]
@@ -105,7 +101,9 @@ def build_config(settings, use_env=True):
         raise ValueError("timeout 必须为正数")
     if str(config["dict_mode"]).lower() not in ("partial", "full"):
         raise ValueError("dict_mode 应为 Partial 或 Full")
-    config["terms"] = dict(_terms(config["dict"])) if config["use_dict"] else {}
+    if config["context_mode"] not in ("all","smart"):
+        raise ValueError("context_mode 应为 all 或 smart")
+    config["terms"] = Glossary.from_dict(config["dict"] if config["use_dict"] else {})
     return config
 
 
@@ -119,11 +117,13 @@ def load_config():
     return build_config(settings)
 
 
-def _batches(rows, indices, size):
+def _batches(rows, indices, size, smart=False):
     batch = []
     for i in indices:
         multiline = "\r" in rows.sources[i] or "\n" in rows.sources[i]
-        if batch and (multiline or i != batch[-1] + 1 or len(batch) == size):
+        if batch and (multiline or i != batch[-1] + 1 or len(batch) == size or
+                      smart and (boundary(rows.sources[i]) or boundary(rows.sources[batch[-1]]) or
+                                 story(rows.sources[i]) != story(rows.sources[batch[-1]]))):
             yield batch
             batch = []
         if multiline:
@@ -144,12 +144,23 @@ def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None
     lanes = workers if history_size else 1
     width = max(1, math.ceil(total / lanes))
     todo = [[] for _ in range(lanes)]
+    smart = history_size > 0 and config["context_mode"] == "smart"
+    windows = [Window.from_config(config) for _ in todo]
+    cursors = [i * width for i in range(lanes)]
+    lane = 0
     dirty = 0
     for i, source in enumerate(rows.sources):
+        # Smart mode never cuts a conversation at an arbitrary worker partition.
+        if smart:
+            if boundary(source) and i // width > lane:
+                lane = i // width
+                cursors[lane] = i
+        else:
+            lane = i // width
         if rows.done(i):
             continue
         if needs_translation(source):
-            todo[i // width].append(i)
+            todo[lane].append(i)
         elif rows.targets[i] != source:
             rows.record(i, source)
             dirty += 1
@@ -158,7 +169,7 @@ def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None
     failures = 0
     if on_progress:
         on_progress(completed, total, failures)
-    streams = [_batches(rows, indices, config["batch_size"]) for indices in todo]
+    streams = [_batches(rows, indices, config["batch_size"], smart) for indices in todo]
     pending = {}
     request_no = 0
 
@@ -169,12 +180,13 @@ def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None
         batch = next(streams[lane], None)
         if not batch:
             return
-        start = max(lane * width, batch[0] - history_size)
-        history = tuple(
-            (rows.sources[i], rows.targets[i]) for i in range(start, batch[0])
-            if rows.done(i) and needs_translation(rows.sources[i])
-        )
+        window = windows[lane]
+        if history_size:
+            for i in range(cursors[lane], batch[0]):
+                window.add(rows.sources[i], rows.targets[i] if rows.done(i) else None)
+            cursors[lane] = batch[0]
         texts = [rows.sources[i] for i in batch]
+        history = window.for_text(texts[0])
         api_idx = request_no % len(config["endpoint"])
         request_no += 1
         future = executor.submit(translate_batch, texts, config, history, api_idx, cancelled)

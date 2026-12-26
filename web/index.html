@@ -4,6 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RPGMaker · 翻译工作台</title>
 <link rel="stylesheet" href="/style.css">
+<script src="/game-text.js" defer></script>
 <script src="/review.js" defer></script>
 <script src="/model-profile.js" defer></script>
 <script src="/app.js" defer></script>
@@ -92,6 +93,10 @@
 <div class="row"><h2 id="compareHeading">单句重译</h2><button id="closeCompare" class="text" aria-label="关闭重译">✕</button></div>
 <small>日文原文</small><div id="redoSource"></div>
 <div class="row"><small>当前译文</small><button class="text" id="keepSource" title="确认同文后批量翻译将跳过此条">保留原文</button></div><div id="redoBefore"></div>
+<details class="portable" id="historyPanel" hidden>
+<summary id="historySummary">本次上文</summary>
+<p id="historyGuide"></p><div id="historyChoices"></div>
+</details>
 <label>候选译文<textarea id="redoAfter" rows="4" placeholder="请求模型后可继续编辑"></textarea></label>
 <p id="redoNote" role="status"></p>
 <div class="row foot"><button id="requestRedo"><svg><use href="#spark"/></svg>请求重译</button><button id="acceptRedo" class="primary"><svg><use href="#check"/></svg>采用译文</button></div>
@@ -109,19 +114,29 @@
 <button id="listModels" type="button" title="只向所填服务请求模型列表，使用上方密钥，不发送文本或词典">读取模型列表</button></div>
 <label id="modelChoices" hidden>从服务选择模型<select id="models"></select></label>
 <div class="pairs"><label>并发数<input name="max_workers" type="number" required min="1" max="64" value="1"></label><label>历史条数<input name="context_size" type="number" required min="0" max="1000" value="0"></label>
+<label>上文选择<select name="context_mode"><option value="smart">智能剧情</option><option value="all">相邻译文</option></select></label>
+<label>原译合计字符上限<input name="context_chars" required type="number" min="16" max="32768" value="1024"></label>
 <label>每批句数（仅 MTool）<input name="batch_size" type="number" required min="1" max="64" value="1"></label><label>输出上限（tokens）<input name="max_tokens" type="number" required min="1" value="512"></label>
 <label>超时（秒）<input name="timeout" required type="number" min="1" max="3600" value="120"></label><label>重试次数<input name="retries" required type="number" min="0" max="9" value="2"></label></div>
-<p>读取列表只向所填服务发送查询和已填的密钥。翻译会向该服务发送文本和相关术语。设置仅在当前页面有效。</p>
+<p>历史条数填 0 关闭。智能剧情会跳过菜单，遇章节标记清空，同一场景的批次按顺序翻译。单句重译可以逐条选择上文。</p>
+<p>读取列表向所填服务发送查询和已填密钥。翻译时会发送正文、术语和启用的上文。设置仅在当前页面有效。</p>
 <details class="portable"><summary>与 SakuraTranslator 共用模型预设</summary>
 <p>保存标准接口地址、协议、模型 ID 和模板。请单独配置密钥和词表。</p>
 <input type="file" accept=".json" id="modelFile" hidden>
 <div class="group"><button type="button" id="importModel">导入预设</button><button type="button" id="exportModel">导出预设</button></div></details>
 </div>
 <div id="termsPanel" hidden><label>术语匹配<select name="dict_mode"><option value="Partial">按原文匹配</option><option value="Full">完整词表</option></select></label>
-<label>术语 JSON<textarea id="terms" rows="9" placeholder='{"星乃":["星乃","女主角"],"魔法使い":"魔法师"}'></textarea></label>
+<div id="termEditor">
+<div class="pairs"><label>日文原名<input id="termKey" placeholder="星乃" autocomplete="off"></label>
+<label>指定译名<input id="termTarget" placeholder="星野" autocomplete="off"></label></div>
+<label>备注（选填）<input id="termNote" placeholder="角色名，女主角" autocomplete="off"></label>
+<div class="row"><label class="checkLine"><input id="lockTerm" type="checkbox" checked>锁定译名</label><button type="button" id="saveTerm">写入词表</button></div>
+<p id="termResult" role="status">锁定后将直接还原指定译名。普通术语只给模型作参考。</p>
+</div>
+<label>术语 JSON<textarea id="terms" rows="6" placeholder='{"星乃":["星乃","女主角"],"魔法使い":"魔法师"}'></textarea></label>
 <input type="file" id="termFile" accept=".json" hidden>
 <div class="group"><button type="button" id="readTerms">导入词表</button><button type="button" id="writeTerms">导出词表</button></div>
-<p>可与 SakuraTranslator 共用 JSON 词表。每个词条填入译文，或使用包含译文和备注的数组。</p></div>
+<p>可与 SakuraTranslator 共用 JSON 词表。优先匹配长词，忽略控制符和脚本参数。锁定的词条会带有第三项 "lock"。</p></div>
 <div id="trialPanel" hidden><label>日文原文<textarea id="japanese" rows="3" maxlength="4096">「おはよう、今日はいい天気だね。」</textarea></label><label>中文译文<textarea readonly id="chinese" rows="3" placeholder="试译结果将在这里显示"></textarea></label><p>向当前上游发送一次 MTool 试译请求，不修改任务内容。</p></div>
 <p id="problem" role="alert"></p><button type="submit" class="primary" id="apply">应用设置</button>
 </form></dialog>

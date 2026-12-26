@@ -4,7 +4,7 @@
 
 **[下载 v0.5.0 工作台 · Windows x64](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.5.0/RPGMaker-Workbench-v0.5.0-win-x64.exe)** · [版本说明与校验文件](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/tag/v0.5.0) · [图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki) · [常见问题](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/常见问题)
 
-> **当前分支为 v0.6.0-preview.1**。上方 v0.5.0 是已发布的稳定版。要体验旧译复用、进度文件、单句重译、模型预设和 Responses，请使用当前分支源码，按[手动启动](#手动启动)或[打包 Windows 程序](#打包-windows-程序)操作。
+> **当前分支为 v0.6.0-preview.2**。上方 v0.5.0 是已发布的稳定版。要体验旧译复用、进度文件、单句重译、模型预设和 Responses，请使用当前分支源码，按[手动启动](#手动启动)或[打包 Windows 程序](#打包-windows-程序)操作。
 
 Windows 用户双击工作台 EXE 即可打开浏览器，无需安装 Python。点 **打开示例** 就能预览、编辑和导出。实际翻译需要另备模型服务。游戏文本的提取和加载由 MTool 或 Translator++ 完成。
 
@@ -36,7 +36,7 @@ Windows 用户双击工作台 EXE 即可打开浏览器，无需安装 Python。
 
 1. 先导入新版游戏提取的 JSON，再点 **复用旧译** 选择旧版译文。只有完全相同的原文才会匹配。已有译文、已确认同文和资源路径会保留。缺失控制符、改变空行或含思考标签的候选会被拦截。
 2. 预览候选，取消不适合当前剧情的条目，再点 **应用**。再次复用或开始翻译前可以 **撤销复用**，期间手工改过的译文会保留。
-3. 点 **需复核** 检查控制符、换行、资源路径、残留假名和术语。点某行的 **重译** 可以对照原译并手工输入候选。只有点 **请求重译** 才会发出单句请求，使用当前术语设置，不附带上文。确认后点 **采用译文**。
+3. 点 **需复核** 检查控制符、换行、资源路径、残留假名和术语。点某行的 **重译** 可以对照原译并手工输入候选。只有点 **请求重译** 才会发出单句请求，使用当前术语设置。启用上文后，重译面板会在本机预览最近 5000 行中符合条件的历史，可取消勾选无关对白。确认后点 **采用译文**。
 
 可以离线试用仓库中的两份虚构游戏文本。先打开 [forest-v2.json](docs/examples/forest-v2.json)，再复用 [forest-v1.json](docs/examples/forest-v1.json)。会出现 4 条可复用项，漏掉 `{0}` 的蓝色钥匙译文会被拦截。点 **需复核** 能找到颜色代码丢失和残留假名各一条。
 
@@ -96,7 +96,7 @@ python3 -m venv .venv
 | [Sakura v1.0](https://github.com/SakuraLLM/SakuraLLM) | `sakura` / `1.0` | `sakura` |
 | [Sakura v2.0beta1](https://huggingface.co/SakuraLLM/Sakura-14B-Qwen3-v2.0beta1-GGUF) | `sakura` / `2.0beta1`，省略 system 消息，上文按原文和译文配对 | `sakura2` |
 
-词典可写成 `{"柑奈":["柑奈","女主角"],"学園":"学院"}`。`Partial` 按本次原文匹配词条，`Full` 发送全部词条。选用远程服务时，原文、词典、启用的上文和所填密钥会发往该服务。请确认地址可信。工作台使用页面填写的配置，命令行使用下方的配置文件或环境变量。
+词典可写成 `{"柑奈":["柑奈","女主角"],"学園":"学院"}`。`Partial` 按本次原文匹配词条，`Full` 发送全部普通词条。用 **术语表 → 锁定译名 → 写入词表** 或 `{"星乃":["星野","角色","lock"]}` 固定译名。匹配时优先长词，区分精确写法与全半角别名，跳过脚本与标签属性。选用远程服务时，原文、词典、启用的上文和所填密钥会发往该服务。请确认地址可信。工作台使用页面填写的配置，命令行使用下方的配置文件或环境变量。
 
 ## MTool 命令行
 
@@ -117,6 +117,8 @@ python3 -m venv .venv
   "max_workers": 1,
   "batch_size": 1,
   "context_size": 0,
+  "context_mode": "smart",
+  "context_chars": 1024,
   "max_tokens": 512,
   "timeout": 120,
   "retries": 2,
@@ -128,9 +130,11 @@ python3 -m venv .venv
 
 - `task_list` 可列出多份文件。JSON 为原文到译文的对象，例 `{"こんにちは":"","朝だ":"天亮了","はい":null}`。CSV 需要 `Original Text` 和 `Machine translation` 两列。已有非空且不同于原文的译文会保留。
 - `max_workers` 控制并发。多个 `endpoint` 按批次轮流使用。`batch_size` 控制单次合并的相邻单行条数，两项均为 1 至 64。行数或控制符不匹配时，批次会拆开逐条重试。多行条目保留原换行符，一行失败就保留整个条目。
-- `context_size` 为之前可参考的行数，0 关闭。并发时按文件顺序分段，各段独立使用历史。需要连续剧情时建议使用单线程。`max_tokens` 限制单次输出，`timeout` 单位为秒，`retries` 控制额外重试次数。
+- `context_size` 为之前可参考的行数，0 关闭。建议先用 3 句。`context_mode=smart` 会过滤短菜单，按章节标记划分场景，同一场景内按批次顺序翻译。旧配置默认 `all`，并发时各分段独立保留历史。`context_chars` 限制原译合计字符数，默认 1024。
+- 游戏文本中的反引号、嵌套变量、函数参数及常见装饰符会原样恢复。纯脚本无需模型，模板里的可见日文仍可翻译。控制符顺序或数量异常时保留原条目。
+- `max_tokens` 限制单次输出，`timeout` 单位为秒，`retries` 控制额外重试次数。
 - `save_frequency` 决定累计更新多少条后保存，收尾时也会保存。部分条目失败时退出码为 1，检查报错并重新执行即可。正常译文与原文相同时，同目录的 `.mtool-progress.json` 可避免重复请求，仅在对应文件内容匹配时生效。
-- `api_protocol` 选择 `chat_completions`（默认）或 `responses`，请同时填写对应接口的完整地址。可用 `LLM_PROTOCOL`、`LLM_ENDPOINT`、`LLM_MODEL`、`LLM_PROMPT`、`LLM_TIMEOUT`、`LLM_WORKERS`、`LLM_HISTORY` 覆盖命令行配置。需认证时通过环境变量 `LLM_API_KEY` 提供密钥。配置文件中的 `api_key` 会被忽略。
+- `api_protocol` 选择 `chat_completions`（默认）或 `responses`，请同时填写对应接口的完整地址。可用 `LLM_PROTOCOL`、`LLM_ENDPOINT`、`LLM_MODEL`、`LLM_PROMPT`、`LLM_TIMEOUT`、`LLM_WORKERS`、`LLM_HISTORY`、`LLM_HISTORY_MODE`、`LLM_HISTORY_CHARS` 覆盖命令行配置。需认证时通过环境变量 `LLM_API_KEY` 提供密钥。配置文件中的 `api_key` 会被忽略。
 
 ### 从旧版迁移
 

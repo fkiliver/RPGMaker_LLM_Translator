@@ -3,16 +3,19 @@
 import re
 import time
 import unicodedata
-from collections import deque
 
 import requests
 
 if __package__:
     from . import responses_api
-    from .game_text import CONTROLS, RESOURCE, needs_translation
+    from .game_text import BREAK, RESOURCE, needs_translation, tokens, signature
+    from .glossary import Protection
+    from .context import Window, boundary
 else:
     import responses_api
-    from game_text import CONTROLS, RESOURCE, needs_translation
+    from game_text import BREAK, RESOURCE, needs_translation, tokens, signature
+    from glossary import Protection
+    from context import Window, boundary
 
 
 class TranslationError(RuntimeError):
@@ -23,7 +26,7 @@ class InvalidOutput(TranslationError):
     pass
 
 
-_CONTROL_OR_KANA = re.compile(CONTROLS.pattern + r"|(?P<kana>[\uff66-\uff9f]+)", CONTROLS.flags)
+_KANA = re.compile(r"[\uff66-\uff9f]+")
 _GAL_SYSTEM = (
     "你是一个视觉小说翻译模型，可以通顺地使用给定的术语表以指定的风格将日文翻译成简体中文，"
     "并联系上下文正确使用人称代词，注意不要混淆使役态和被动态的主语和宾语，"
@@ -37,27 +40,21 @@ _SIMPLE_PROMPT = "将下面的日文文本翻译成中文："
 
 
 def _model_text(text):
-    # Normalize kana runs together so voiced marks compose, without folding game syntax.
-    def convert(match):
-        return unicodedata.normalize("NFKC", match["kana"]) if match["kana"] else match[0]
-
-    return "".join(
-        line if RESOURCE.search(line.strip()) else _CONTROL_OR_KANA.sub(convert, line)
-        for line in text.splitlines(keepends=True)
-    )
-
-
-def _glossary(config, text):
-    if not config["use_dict"]:
-        return ""
-    return "\n".join(
-        entry for source, entry in config["terms"].items()
-        if config["dict_mode"].lower() == "full" or source in text
-    )
+    # Normalize voiced kana in prose only. Do not change a plugin argument or a path.
+    if not _KANA.search(text):
+        return text
+    def convert(s):
+        return _KANA.sub(lambda m: unicodedata.normalize("NFKC", m[0]), s)
+    parts, start = [], 0
+    for item in tokens(text):
+        parts.extend((convert(text[start:item.start]), text[item.start:item.end]))
+        start = item.end
+    return "".join(parts) + convert(text[start:])
 
 
-def make_request(text, config, history=()):
-    glossary = _glossary(config, text)
+def make_request(text, config, history=(), hints=()):
+    terms = config["terms"].prompt(text, config["dict_mode"].lower() == "full")
+    glossary = "\n".join(filter(None, [*hints, terms]))
     family = config["model_type"]
     version = str(config["model_version"]).lower().removeprefix("v")
     messages = []
@@ -125,16 +122,16 @@ def _validate(original, translation):
         raise InvalidOutput("模型输出为空或含思考内容")
     if RESOURCE.search(text) and original.strip() != text:
         raise InvalidOutput("译文含新增的资源路径")
-    if CONTROLS.findall(original) != CONTROLS.findall(text):
+    if signature(original) != signature(text):
         raise InvalidOutput("RPGMaker 控制符不匹配")
     leading = original[:len(original) - len(original.lstrip())]
     trailing = original[len(original.rstrip()):]
     return leading + text + trailing
 
 
-def _request(lines, config, history, api_idx, cancelled):
+def _request(lines, config, history, api_idx, cancelled, hints=()):
     url = config["endpoint"][api_idx]
-    data = make_request("\n".join(lines), config, history)
+    data = make_request("\n".join(lines), config, history, hints)
     use_responses = config["api_protocol"] == "responses"
     if use_responses:
         data = responses_api.request(data)
@@ -159,13 +156,13 @@ def _request(lines, config, history, api_idx, cancelled):
             else:
                 if use_responses:
                     try:
-                        result = responses_api.translation(response.json()).strip().splitlines()
+                        result = BREAK.split(responses_api.translation(response.json()).strip())
                     except responses_api.ResponseError as error:
                         raise TranslationError(str(error)) from None
                     except ValueError:
                         raise InvalidOutput("Responses 返回的内容不是有效 JSON") from None
                 else:
-                    result = _parse_reply(response, config["max_tokens"]).splitlines()
+                    result = BREAK.split(_parse_reply(response, config["max_tokens"]))
                 if len(result) != len(lines):
                     raise InvalidOutput("译文行数不一致")
                 return [_validate(src, dst) for src, dst in zip(lines, result)]
@@ -183,26 +180,46 @@ def _request(lines, config, history, api_idx, cancelled):
 
 
 def translate_text(text, config, history=(), api_idx=0, cancelled=lambda: False):
-    context = deque(history, maxlen=config["context_size"])
+    context = Window.from_config(config)
+    for pair in history:
+        context.add(*pair)
+    try:
+        protection = Protection(text, config["terms"])
+    except ValueError as exc:
+        raise InvalidOutput(str(exc)) from None
 
-    # Never return a partially translated entry when a single line fails.
     def translate_line(match):
         line = match.group()
+        if context.smart and boundary(line):
+            context.entries.clear()
         if not needs_translation(line):
             return line
-        translated = _request([line], config, context, api_idx, cancelled)[0]
-        context.append((line, translated))
+        translated = _request([line], config, context.for_text(line), api_idx, cancelled, protection.hints(line))[0]
+        # Resolve locked names before retaining the previous sentence.
+        context.add(protection.expand(line), protection.expand(translated))
         return translated
 
-    return re.sub(r"[^\r\n]+", translate_line, text)
+    try:
+        return protection.restore(re.sub(r"[^\r\n]+", translate_line, protection.masked))
+    except ValueError as exc:
+        raise InvalidOutput(str(exc)) from None
 
 
 def translate_batch(lines, config, history, api_idx, cancelled):
     """Return one translation or TranslationError per input, in source order."""
     if len(lines) > 1:
         try:
-            return _request(lines, config, history, api_idx, cancelled)
-        except InvalidOutput:
+            plans, hints, start = [], [], 1
+            for line in lines:
+                plan = Protection(line, config["terms"], start=start)
+                if not needs_translation(plan.masked):
+                    raise InvalidOutput("仅含锁定专名或控制符")
+                plans.append(plan)
+                start = plan.next
+                hints.extend(plan.hints(plan.masked))
+            translated = _request([p.masked for p in plans], config, history, api_idx, cancelled, hints)
+            return [p.restore(t) for p, t in zip(plans, translated)]
+        except (InvalidOutput, ValueError):
             pass
         except TranslationError as exc:
             return [exc] * len(lines)
