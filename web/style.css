@@ -84,8 +84,68 @@ label{display:block;margin-bottom:14px;font-size:13px;min-width:0;color:#d4d5e6}
 label input,label select,label textarea{display:block;width:100%;margin-top:6px;color:#f8f7fc}
 dialog p{font-size:13px;margin:0 0 14px}
 #apply{width:100%}
+.lookup{display:flex;align-items:end;gap:12px;margin-bottom:14px}
+.lookup label{flex:1;margin:0}
+.lookup button{min-height:42px;flex:none;padding-inline:11px}
+#protocolNote{color:var(--lilac)}
 #termsPanel .group{margin-bottom:14px}
 [hidden]{display:none!important}
+#notice.success,#memoryNote{color:#a3f2e3;background:#193134;border:1px solid #285154}
+#memoryNote{font-size:14px;padding:9px 18px;flex-wrap:wrap;border-radius:12px;margin:0 0 16px}
+#memoryNote button,#report{padding:4px;color:var(--mint);font-size:13px}
+#project .group,#quality,#quality .group{flex-wrap:wrap}
+#project>div{min-width:0}
+#project p{font-size:13px}
+#quality{padding:12px 23px;background:#171827;border-bottom:1px solid var(--line)}
+#quality .group{gap:7px}
+#quality [data-filter]{font-size:13px;font-weight:400;padding:5px 10px;background:transparent;border-color:var(--line);color:var(--muted)}
+#quality b{color:var(--ink);font:600 14px Consolas,monospace}
+#quality [data-filter=ready] b{color:var(--mint)}
+#quality [data-filter=review] b{color:#ffbd8a}
+#quality [data-filter]:hover,#quality [aria-pressed=true]{border-color:#8972c4;background:#2b2644;color:#eee8ff}
+.columns{grid-template-columns:35px minmax(0,1fr) minmax(0,1.12fr) 54px}
+.translation{min-width:0}
+.flags{display:flex;gap:5px;flex-wrap:wrap}
+.flags small{color:#ffca9d;background:#3e3031;font-size:12px;padding:1px 7px;border-radius:5px;margin-top:5px}
+.redo{color:var(--lilac);padding:7px 4px;font-size:13px}
+dialog.wide{width:min(730px,95vw)}
+dialog .foot{margin:16px 0 0;flex-wrap:wrap}
+#reuseStats{display:grid;grid-template-columns:repeat(4,1fr);background:#121420;gap:12px;border-radius:12px;padding:15px;margin-bottom:12px}
+#reuseStats span{font-size:13px;color:var(--muted)}
+#reuseStats b{display:block;font:600 23px/1.4 Consolas,monospace;color:var(--ink)}
+#reuseStats span:first-child b{color:var(--mint)}
+#reuseStats span:last-child b{color:#ffbd8a}
+#memoryName,#candidates,#redoSource,#redoBefore,#redoNote{overflow-wrap:anywhere}
+#candidates{max-height:36dvh;overflow:auto}
+#candidates label{display:grid;grid-template-columns:18px 1fr 1fr;align-items:center;gap:14px;margin:0;padding:11px 6px;border-top:1px solid var(--line);cursor:pointer;white-space:pre-wrap}
+#candidates input{margin:0;accent-color:var(--lilac);width:16px;height:16px}
+#candidates span:last-child{color:var(--mint)}
+dialog .pager{font-size:13px;color:var(--muted);margin:8px 0}
+.pager button{padding:4px 13px}
+#redoSource,#redoBefore{margin:5px 0 15px;max-height:16dvh;overflow:auto;white-space:pre-wrap}
+#redoBefore{color:var(--mint)}
+.flags small.same{background:#19383b;color:var(--mint)}
+#keepSource,#saveProgress{color:var(--mint);padding:6px;font-size:13px}
+.portable{font-size:14px;padding:12px 0;border-top:1px solid var(--line)}
+.portable summary{color:var(--mint);cursor:pointer}
+.portable .group{padding-top:10px}
+@media(max-width:690px){
+  #quality{padding:14px;gap:10px}
+  #quality [data-filter]{padding:5px 8px;font-size:12px}
+  #quality b{font-size:13px}
+  #tools{width:100%}
+  #tools input{flex:1}
+  #tools select{width:auto;max-width:47%}
+  .columns{grid-template-columns:25px minmax(0,1fr) 45px}
+  .translation{grid-column:2/-1}
+  .columns .redo{grid-column:3;grid-row:1}
+  #project .group{display:grid;grid-template-columns:1fr 1fr;width:100%}
+  #project .group button{min-width:0}
+  #project .group:has(#stop:not([hidden])) #replace{display:none}
+  #reuseStats{gap:11px;padding:12px;grid-template-columns:repeat(2,1fr)}
+  #candidates label{grid-template-columns:18px 1fr;gap:4px 10px}
+  #candidates span:last-child{grid-column:2}
+}
 @media(max-width:925px){
   .wrap{padding-inline:22px}
   .banner{background-position:right -50px center;padding-inline:28px}
@@ -105,3 +165,15 @@ dialog p{font-size:13px;margin:0 0 14px}
 .banner:before{background:linear-gradient(to top,transparent calc(var(--art-height) * .74),#282047 var(--art-height))}
 #bridgeHero h1{font-size:clamp(21px,6.5vw,25px)}
 .banner p{width:100%;font-size:13px}h1{font-size:25px}.banner .group{margin-top:14px}.banner button{padding:10px 12px;font-size:14px}.bar{padding:12px 0 17px}.group{gap:8px;flex-wrap:wrap}button{padding:10px 11px}.toolbar,.pages,#instructions,#progress{padding:15px}.toolbar input{width:58%}#table>.columns{display:none}.columns{grid-template-columns:28px minmax(0,1fr);padding:12px;gap:8px}.columns textarea{grid-column:2}.logo{font-size:17px}#project h2{max-width:85vw}#empty{padding:28px 16px 40px}#project .group{gap:6px}#project button{font-size:13px;padding:9px 10px}dialog{padding:16px}}
+#termEditor{padding:14px 14px 0;background:#151725;border:1px solid var(--line);border-radius:12px;margin-bottom:14px}
+#termEditor .row{flex-wrap:wrap;gap:6px}
+#termResult{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.checkLine{display:flex;align-items:center;gap:9px;cursor:pointer;margin:0;min-width:0}
+.checkLine input{accent-color:var(--mint);width:16px;height:16px;margin:0;padding:0;flex:none}
+#historyGuide{font-size:12px;margin:10px 0;color:var(--muted)}
+#historyChoices{max-height:24dvh;overflow:auto}
+#historyChoices label{padding:8px 5px;border-top:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+#historyChoices label:has(:checked){color:var(--mint)}
+#historyChoices label:hover{background:#ffffff06}
+#historyPanel{margin-bottom:6px}
+#redoSource,#redoBefore{overflow-wrap:anywhere}

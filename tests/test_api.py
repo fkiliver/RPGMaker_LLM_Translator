@@ -2,6 +2,7 @@
 
 from contextlib import asynccontextmanager
 from functools import partial
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -83,6 +84,103 @@ class APITests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.loads(result.json()["choices"][0]["message"]["content"]), ["<SG名:鱼><SG変数>"])
             self.assertNotIn("历史翻译", prompts[2])
             self.assertNotIn("SG", prompts[2])
+
+    async def test_sg_nested_call_and_locked_name(self):
+        requests = []
+
+        def model(request):
+            prompt = json.loads(request.content)["messages"][-1]["content"]
+            requests.append(prompt)
+            return response(prompt.splitlines()[-1].replace("だよ", "哦"))
+
+        async with self.client(model, LLM_HISTORY_MODE="smart", LLM_WORKERS="3",
+                               LLM_DICT='{"星乃":["星野","角色","lock"]}') as client:
+            source = '<SG文:星乃「${level > 2 ? fn(`月${x}`) : 0}だよ」>'
+            result = await client.post("/v1/chat/completions", json=batch([source,"「次だよ」"]))
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertEqual(json.loads(result.json()["choices"][0]["message"]["content"]),
+                             [source.replace("星乃","星野").replace("だよ","哦"),"「次哦」"])
+            self.assertEqual(len(requests),2)
+            self.assertNotIn("level",str(requests))
+            self.assertIn("历史翻译：星野",requests[1])
+
+    async def test_sg_fields_are_projected_before_smart_history(self):
+        prompts = {}
+
+        def model(request):
+            prompt = json.loads(request.content)["messages"][-1]["content"]
+            source = prompt.splitlines()[-1]
+            prompts[source] = prompt
+            return response(source.replace("朝", "早晨").replace("昼", "午后").replace("夜", "晚上"))
+
+        async with self.client(model, LLM_HISTORY_MODE="smart", LLM_WORKERS="4") as client:
+            row = '<SG設定:設定><SG文:「昼」><SG文:#scene 2><SG文:「夜」>'
+            original = ["「朝」", "<SGフラグ>", row, "「次」"]
+            result = await client.post("/v1/chat/completions", json=batch(original))
+            self.assertEqual(result.status_code, 200, result.text)
+            rows = json.loads(result.json()["choices"][0]["message"]["content"])
+            self.assertEqual(rows[2], row.replace("昼", "午后").replace("夜", "晚上"))
+            self.assertNotIn("历史翻译", prompts["設定"])
+            self.assertIn("历史翻译：「早晨」", prompts["「昼」"])
+            self.assertNotIn("历史翻译", prompts["「夜」"])
+            self.assertIn("历史翻译：「晚上」", prompts["「次」"])
+            self.assertNotIn("午后", prompts["「次」"])
+
+    async def test_sg_does_not_split_templates_or_publish_invalid_cache(self):
+        answers = iter(["猫>", "猫>", "小猫", "控制符【1】月 > 星控制符【2】"])
+        prompts = []
+
+        def model(request):
+            prompts.append(json.loads(request.content)["messages"][-1]["content"])
+            return response(next(answers))
+
+        async with self.client(model, LLM_RETRIES="0") as client:
+            # A literal '>' is legal in ordinary text. An SG value requires stricter validation.
+            plain = await client.get("/", params={"text": "ねこ"})
+            self.assertEqual(plain.json(), "猫>")
+            field = "<SG文:ねこ>"
+            bad = await client.get("/", params={"text": field})
+            self.assertEqual(bad.status_code, 502)
+            good = await client.get("/", params={"text": field})
+            self.assertEqual(good.json(), "<SG文:小猫>")
+            quoted = await client.get("/", params={"text": "外側<SG文:`月 > 星`>"})
+            self.assertEqual(quoted.json(), "外側<SG文:`月 > 星`>")
+            self.assertEqual(len(prompts), 4)
+            self.assertNotIn("外側", str(prompts))
+
+    async def test_sg_rejects_broken_nesting_before_inference(self):
+        async with self.client(lambda _: self.fail("unexpected model request")) as client:
+            for source in ("<SG文:猫<SG文:犬>>", "<SG文:猫><SG次:犬", "<SG未完"):
+                result = await client.post("/v1/chat/completions", json=batch(["", source]))
+                self.assertEqual(result.status_code, 502)
+                self.assertIn("第 2 行", result.json()["detail"])
+                self.assertNotIn(source, result.text)
+            scripts = ['`fn("<SG文:猫>")`', '<SG文:${fn("猫>犬")}>', "```js\nshow('月')\n```"]
+            result = await client.post("/v1/chat/completions", json=batch(scripts))
+            self.assertEqual(json.loads(result.json()["choices"][0]["message"]["content"]), scripts)
+
+    async def test_smart_multiline_scene_and_simultaneous_requests(self):
+        prompts = []
+
+        def model(request):
+            prompt = json.loads(request.content)["messages"][-1]["content"]
+            prompts.append(prompt)
+            line = prompt.splitlines()[-1]
+            if line == "「同じ」":
+                return response("「早」" if "早晨" in prompt else "「晚」")
+            return response(line.replace("朝", "早晨").replace("夜", "晚上").replace("夢", "做梦"))
+
+        async with self.client(model, LLM_HISTORY_MODE="smart", LLM_WORKERS="2") as client:
+            a, b = await asyncio.gather(*[
+                client.post("/v1/chat/completions", json=batch([first, "「同じ」"]))
+                for first in ["「朝」", "「夜」"]
+            ])
+            for result, expected in [(a, "「早」"), (b, "「晚」")]:
+                self.assertEqual(json.loads(result.json()["choices"][0]["message"]["content"])[1], expected)
+            source = "「朝」\r\n#scene 2\n「夢」"
+            result = await client.get("/", params={"text": source})
+            self.assertEqual(result.json(), "「早晨」\r\n#scene 2\n「做梦」")
+            self.assertNotIn("历史翻译", prompts[-1])
 
     async def test_order_and_completed_group_context(self):
         prompts = {}

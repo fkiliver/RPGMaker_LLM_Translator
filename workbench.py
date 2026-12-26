@@ -1,6 +1,7 @@
 """本地翻译工作台。一次保留一个内存任务，仅监听回环地址。"""
 
 import argparse
+import json
 from collections import deque
 from contextlib import asynccontextmanager
 import multiprocessing
@@ -23,13 +24,17 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 import uvicorn
 
 from Mtool.main import build_config, run_data
+from Mtool.context import Window
+from Mtool.glossary import Glossary
 from Mtool.translator import TranslationError, needs_translation, translate_text
 
 ROOT = Path(__file__).resolve().parent
 HOST = "127.0.0.1"
 PORT = 1510
 BRIDGE_PORT = 1500
-ASSETS = {"index.html": "text/html", "app.js": "text/javascript",
+ASSETS = {"index.html": "text/html", "app.js": "text/javascript", "review.js": "text/javascript",
+          "model-profile.js": "text/javascript",
+          "game-text.js": "text/javascript",
           "style.css": "text/css", "art.png": "image/png"}
 
 
@@ -39,6 +44,7 @@ class Options(BaseModel):
     model_config = ConfigDict(extra="forbid")
     endpoint: str
     model: str
+    api_protocol: Literal["chat_completions", "responses"] = "chat_completions"
     model_type: Literal["galtransl", "sakura", "sakura2"] = "galtransl"
     model_version: str = "4"
     api_key: SecretStr = SecretStr("")
@@ -47,6 +53,8 @@ class Options(BaseModel):
     timeout: int = Field(120, ge=1, le=3600)
     max_workers: int = Field(1, ge=1, le=64)
     context_size: int = Field(0, ge=0, le=1000)
+    context_mode: Literal["all", "smart"] = "all"
+    context_chars: int = Field(1024, ge=16, le=32768)
     max_tokens: int = Field(512, ge=1)
     batch_size: int = Field(1, ge=1, le=64)
     retries: int = Field(2, ge=0, le=9)
@@ -68,10 +76,10 @@ class Options(BaseModel):
             raise HTTPException(422, "请填写无内嵌凭据的完整 HTTP(S) 模型地址") from None
         if not config["model"] or any(ord(c) < 33 or ord(c) > 126 for c in config["api_key"]):
             raise HTTPException(422, "请检查模型名称和 API 密钥格式")
-        for key, value in self.glossary.items():
-            values = value if isinstance(value, list) else [value]
-            if not key.strip() or len(values) not in (1, 2) or not values[0].strip():
-                raise HTTPException(422, "词典每一项需要原文、译文，可选一条备注")
+        try:
+            Glossary.from_dict(self.glossary)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
         return config
 
     def mtool(self):
@@ -84,17 +92,35 @@ class Options(BaseModel):
 class Trial(BaseModel):
     config: Options
     text: str = Field("こんにちは", min_length=1, max_length=4096)
+    history: list[tuple[str, str]] = Field(default_factory=list, max_length=1000)
+
+
+class HistoryPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str
+    rows: list[tuple[str, str | None]] = Field(max_length=5000)
+    context_size: int = Field(ge=0, le=1000)
+    context_mode: Literal["all", "smart"]
+    context_chars: int = Field(ge=16, le=32768)
+
+
+class ModelLookup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    endpoint: str
+    api_key: SecretStr = SecretStr("")
 
 
 class Task(BaseModel):
     config: Options
     data: dict[str, str | None] = Field(min_length=1)
+    identical: set[str] = Field(default_factory=set)
 
 
 class Job:
-    def __init__(self, data):
+    def __init__(self, data, identical=()):
         self.id = uuid.uuid4().hex
         self.data = data
+        self.identical = set(identical)
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.completed = self.failures = 0
@@ -122,22 +148,35 @@ class Job:
 
     def result(self, source, translation):
         with self.lock:
+            self.data[source] = translation
+            if source == translation:
+                self.identical.add(source)
             self.recent.append({"source": source, "translation": translation})
+
+    def checkpoint(self, with_state=False):
+        # Copy only the mapping. Values are immutable strings or None.
+        with self.lock:
+            if with_state:
+                return {"data": self.data.copy(), "identical": list(self.identical)}
+            return self.data.copy()
 
     def error(self, line, message):
         with self.lock:
             self.errors.append({"line": line, "message": message})
 
     def run(self, config):
-        # 不把配置保存到任务上。已完成的行由 MTool 的协调线程直接写回 data。
+        # Never publish a partially written document. Include skipped rows when the runner exits.
+        working = self.data.copy()
         try:
-            run_data(self.data, config, on_progress=self.progress, cancelled=self.stop.is_set,
+            run_data(working, config, identical=self.identical, on_progress=self.progress, cancelled=self.stop.is_set,
                      on_result=self.result, on_error=self.error)
         except Exception:
             with self.lock:
+                self.data = working
                 self.status = "error"
         else:
             with self.lock:
+                self.data = working
                 self.status = "stopped" if self.stop.is_set() else "done"
 
 
@@ -153,7 +192,8 @@ def serve_bridge(listener, settings, glossary):
     api.global_dicts = []
     for source, entry in glossary.items():
         fields = [entry] if isinstance(entry, str) else entry
-        api.global_dicts.append({"src": source, "dst": fields[0], "info": fields[1] if len(fields) == 2 else ""})
+        api.global_dicts.append({"src": source, "dst": fields[0], "info": fields[1] if len(fields) >= 2 else "",
+                                 "lock": len(fields) == 3 and fields[2] == "lock"})
 
     server = uvicorn.Server(uvicorn.Config(api.app, host=HOST, port=int(settings["PORT"]), access_log=False))
 
@@ -199,8 +239,10 @@ class Bridge:
         if prompt == "sakura" and c["model_version"].lower().removeprefix("v") in {"2", "2.0", "2.0beta1"}:
             prompt = "sakura2"
         settings = dict(LLM_PROMPT=prompt, LLM_ENDPOINT=c["endpoint"],
+                        LLM_PROTOCOL=c["api_protocol"],
                         LLM_MODEL=c["model"], LLM_API_KEY=c["api_key"], LLM_TIMEOUT=str(c["timeout"]),
                         LLM_WORKERS=str(c["max_workers"]), LLM_HISTORY=str(c["context_size"]),
+                        LLM_HISTORY_MODE=c["context_mode"], LLM_HISTORY_CHARS=str(c["context_chars"]),
                         LLM_DICT_MODE=c["dict_mode"], LLM_MAX_TOKENS=str(c["max_tokens"]),
                         LLM_RETRIES=str(c["retries"]))
         with self.lock:
@@ -277,24 +319,67 @@ async def invalid(request, error):
     return JSONResponse({"detail": "请检查输入的 JSON、模型设置及参数范围"}, 422)
 
 
+@app.post("/api/context")
+def history_preview(body: HistoryPreview):
+    """Project the selected history locally. No provider URL or API key is needed."""
+    window = Window(body.context_size, body.context_mode, body.context_chars)
+    for source, translation in body.rows:
+        window.add(source, translation)
+    return {"history": window.for_text(body.text)}
+
+
 @app.post("/api/test")
 def trial(body: Trial):
-    if not any(needs_translation(line) for line in body.text.splitlines()):
+    if not needs_translation(body.text):
         raise HTTPException(422, "请用日文台词试译")
     try:
-        return {"translation": translate_text(body.text, body.config.mtool())}
+        return {"translation": translate_text(body.text, body.config.mtool(), body.history)}
     except TranslationError as error:
         raise HTTPException(502, str(error)) from None
+
+
+@app.post("/api/models")
+def models(body: ModelLookup):
+    """On demand only. Restrict discovery to a sibling route, never follow redirects."""
+    config = Options(endpoint=body.endpoint, model="lookup", api_key=body.api_key).settings()
+    url = urlsplit(config["endpoint"])
+    path = url.path.rstrip("/")
+    suffix = next((s for s in ("/chat/completions", "/responses") if path.endswith(s)), None)
+    if not suffix or url.query:
+        raise HTTPException(422, "无法推断模型列表地址。请手工填写模型 ID")
+    address = url._replace(path=path[:-len(suffix)] + "/models").geturl()
+    headers = {"Authorization": "Bearer " + config["api_key"]} if config["api_key"] else {}
+    try:
+        with httpx.stream("GET", address, headers=headers, trust_env=False, timeout=8, follow_redirects=False) as response:
+            if response.status_code != 200:
+                raise HTTPException(502, f"读取模型列表时服务返回 HTTP {response.status_code}，可手工填写模型 ID")
+            data = bytearray()
+            for chunk in response.iter_bytes():
+                if len(data) + len(chunk) > 2 * 1024 * 1024:
+                    raise HTTPException(502, "模型列表过大，请手工填写模型 ID")
+                data.extend(chunk)
+        raw = json.loads(data)
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "无法读取模型列表，请检查服务地址，或手工填写模型 ID") from None
+    if not isinstance(raw, dict) or not isinstance(raw.get("data"), list):
+        raise HTTPException(502, "模型列表格式异常，请手工填写模型 ID")
+    ids = [item.get("id") for item in raw["data"] if isinstance(item, dict)]
+    valid = [name for name in ids if isinstance(name, str) and name.strip() and name.isprintable()]
+    if not valid:
+        raise HTTPException(502, "服务未列出可用模型，请先加载模型或手工填写 ID")
+    return {"models": list(dict.fromkeys(valid))}
 
 
 @app.post("/api/jobs")
 def start(body: Task):
     global current
     config = body.config.mtool()
+    if any(body.data.get(source) != source for source in body.identical):
+        raise HTTPException(422, "保留原文标记与文件内容不符，请重新检查进度文件")
     with job_lock:
         if current and current.snapshot()["status"] in ("running", "stopping"):
             raise HTTPException(409, "已有任务正在运行，请等待或停止当前任务")
-        current = Job(body.data)
+        current = Job(body.data, body.identical)
         state = current.snapshot()
         threading.Thread(target=current.run, args=(config,), daemon=True).start()
         return state
@@ -326,11 +411,17 @@ def stop(job_id: str):
 
 
 @app.get("/api/jobs/{job_id}/result")
-def result(job_id: str):
+def result(job_id: str, with_state: bool = False):
     job = lookup(job_id)
     if job.snapshot()["status"] in ("running", "stopping"):
         raise HTTPException(409, "请等待任务结束后再导出")
-    return JSONResponse(job.data)
+    return JSONResponse(job.checkpoint(with_state))
+
+
+@app.get("/api/jobs/{job_id}/checkpoint")
+def checkpoint(job_id: str, with_state: bool = False):
+    """A complete, resumable MTool map, including untranslated keys. Never contains settings."""
+    return JSONResponse(lookup(job_id).checkpoint(with_state))
 
 
 @app.get("/api/bridge")
@@ -362,6 +453,7 @@ def asset(name: str):
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()
     parser = argparse.ArgumentParser(description="RPGMaker 翻译工作台")
     parser.add_argument("--no-browser", action="store_true", help="启动后不打开浏览器")
     args = parser.parse_args()

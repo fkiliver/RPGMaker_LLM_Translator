@@ -4,6 +4,8 @@
 
 **[下载 v0.5.0 工作台 · Windows x64](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.5.0/RPGMaker-Workbench-v0.5.0-win-x64.exe)** · [版本说明与校验文件](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/tag/v0.5.0) · [图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki) · [常见问题](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/常见问题)
 
+> **当前分支为 v0.6.0-preview.2**。上方 v0.5.0 是已发布的稳定版。要体验旧译复用、进度文件、单句重译、模型预设和 Responses，请使用当前分支源码，按[手动启动](#手动启动)或[打包 Windows 程序](#打包-windows-程序)操作。
+
 Windows 用户双击工作台 EXE 即可打开浏览器，无需安装 Python。点 **打开示例** 就能预览、编辑和导出。实际翻译需要另备模型服务。游戏文本的提取和加载由 MTool 或 Translator++ 完成。
 
 ![RPGMaker 翻译工作台，可选择文件、打开示例、试译或切换到 Translator++](docs/workbench.png)
@@ -23,12 +25,44 @@ Windows 用户双击工作台 EXE 即可打开浏览器，无需安装 Python。
    ```sh
    llama-server -m "Galtransl-v4-4B-2601-Q5_K_S.gguf" --alias galtransl --host 127.0.0.1 --port 8080 -c 4096
    ```
-2. 运行 `RPGMaker-Workbench-v0.5.0-win-x64.exe`，保留启动窗口。浏览器会打开 [127.0.0.1:1510](http://127.0.0.1:1510/)。使用源码包可按[手动启动](#手动启动)操作。
+2. 运行工作台 EXE 或 `python workbench.py`，保留启动窗口。浏览器会打开 [127.0.0.1:1510](http://127.0.0.1:1510/)。使用源码包可按[手动启动](#手动启动)操作。
 3. 点 **模型设置**。以上面的命令为例，填写 `http://127.0.0.1:8080/v1/chat/completions` 和 `galtransl`，选择 GalTransl v4，点 **应用设置**。点 **试译**，输入 `北の森に行ってみよう。`，确认收到中文译文。
 4. 拖入 UTF-8 编码的 MTool JSON。需要统一人名时，可在 **术语表** 中导入与 SakuraTranslator 通用的 `glossary.json`。点 **开始翻译**。中途点 **停止翻译** 后，请等待已发出的请求结束。
 5. 在 **文本预览** 中搜索和校对译文。点 **导出 JSON**，将下载的 `ManualTransFile.translated.json` 导回 MTool。建议先在游戏副本上检查人名、换行和技能描述。
 
-**工作台不会改写导入文件。** 只在内存中保留最近一个翻译任务。服务仍在运行时可以刷新页面找回任务进度。页面中的设置、术语及未提交的手工编辑请在刷新前自行保存。启动下一项任务或关闭服务前，请先导出结果。中断后可重新导入已下载的 JSON，继续处理未完成项。
+**工作台不会改写导入文件。** 服务只在内存中保留最近一个批量任务。服务仍在运行时可以刷新页面找回任务结果。刷新、换文件或退出前，请先保存手工修改。设置、术语和模型密钥不会自动恢复。
+
+### 游戏更新后复用旧译
+
+1. 先导入新版游戏提取的 JSON，再点 **复用旧译** 选择旧版译文。只有完全相同的原文才会匹配。已有译文、已确认同文和资源路径会保留。缺失控制符、改变空行或含思考标签的候选会被拦截。
+2. 预览候选，取消不适合当前剧情的条目，再点 **应用**。再次复用或开始翻译前可以 **撤销复用**，期间手工改过的译文会保留。
+3. 点 **需复核** 检查控制符、换行、资源路径、残留假名和术语。点某行的 **重译** 可以对照原译并手工输入候选。只有点 **请求重译** 才会发出单句请求，使用当前术语设置。启用上文后，重译面板会在本机预览最近 5000 行中符合条件的历史，可取消勾选无关对白。确认后点 **采用译文**。
+
+可以离线试用仓库中的两份虚构游戏文本。先打开 [forest-v2.json](docs/examples/forest-v2.json)，再复用 [forest-v1.json](docs/examples/forest-v1.json)。会出现 4 条可复用项，漏掉 `{0}` 的蓝色钥匙译文会被拦截。点 **需复核** 能找到颜色代码丢失和残留假名各一条。
+
+![复用旧版译文前逐条核对候选](docs/reuse.png)
+
+![筛选出控制符变化和残留假名](docs/quality.png)
+
+### 试用专名与上文
+
+1. 在 **术语表** 导入 [示例词表](docs/examples/story-terms.json)。在 **模型设置** 选「智能剧情」，历史条数填 3。导入 [12 条剧情示例](docs/examples/story.json)。
+2. 点第 7 条 **重译**。只会看到星野和美嘉的两句对白，菜单、图片路径和上一场景不会带入。可以取消勾选其中一句。预览在本机完成，点击 **请求重译** 才会使用模型。第 12 条已经换章，上文应为空。
+3. 第 10 条故意对调了两个人名。校对时可改为「星野『美嘉，来这边！』」。人名顺序只是复核提示，脚本和控制符损坏则会阻止采用候选。
+
+![重译时选择需要的上文](docs/story-context.png)
+
+模板中可见的日文可以翻译，反引号和 `${…}` 内的调用保持原样。完整的脚本调用和代码块跳过模型。解析器只识别常见格式，不能推断所有自定义语法或没有标记的场景切换。建议用游戏副本先验证几段实际对白。
+
+### 保存进度与导出
+
+| 操作 | 文件 | 用法 |
+| --- | --- | --- |
+| 保存进度 | `*.progress.json` | 翻译中或校对时均可保存。保留全部原文、译文、未完成项和同文标记。用本工作台打开继续翻译 |
+| 导出 JSON | `*.translated.json` | 只含原文与译文的普通映射，用于回到 MTool 加载。格式异常时请先复核 |
+| 校对报告 | `*.review.json` | 供人工复核，含对应原文、译文和问题原因。不要导回游戏 |
+
+普通 MTool 文件里，原文与译文相同的行默认视作待译。对“魔法”这类无需修改的菜单可点 **重译 → 保留原文**，之后也能 **恢复待译**。模型成功返回相同文本时，工作台同样会记录标记。只有进度文件携带这些标记。以上文件都含游戏文本，请妥善保存。
 
 ### 手动启动
 
@@ -60,7 +94,11 @@ python3 -m venv .venv
 | Translator++ ChatGPT 插件的 Target URL | `http://127.0.0.1:1500/v1/chat/completions` |
 | 工作台、MTool 和 Translator++ 后端请求的上游模型 | `http://127.0.0.1:8080/v1/chat/completions` |
 
-**模型 ID** 应与上游的 `/v1/models` 返回值或 `--alias` 一致。**提示模板** 决定如何拼装词典与上文。切换模板不会替换服务已加载的模型。
+**模型 ID** 应与上游的 `/v1/models` 返回值或 `--alias` 一致。点 **读取模型列表** 向配置的服务发送一次查询及已填写的密钥，不发送游戏文本或词表。服务不提供列表时可手填模型 ID。**提示词模板** 决定如何拼装词典与上文。切换模板不会替换服务已加载的模型。
+
+工作台默认使用 Chat Completions。上游支持 [Responses](https://developers.openai.com/api/docs/guides/migrate-to-responses) 时，可切换协议并核对 `/v1/responses`。两者均为非流式。Responses 请求设置 `store=false`，只携带本地选择的上下文，不发送温度、Top P 和频率惩罚。输出上限包含推理用量。未完成、工具调用、拒绝和含思考标签的响应会被拦截。远程服务实际如何处理数据请核对其说明。
+
+展开 **与 SakuraTranslator 共用模型预设**，可与 [Unity 助手预览版](https://github.com/fkiliver/SakuraTranslator/tree/codex/game-text-review) 互导 `model-profile.json`。文件只保存标准接口地址、协议、模型 ID 和模板。导入前核对服务地址，导入后按需重新填入密钥并点 **应用设置**。自定义网关路径或带查询参数的地址需手填。
 
 | 模型 | MTool 的 `model_type` / `model_version` | Translator++ 的 `LLM_PROMPT` |
 | --- | --- | --- |
@@ -68,7 +106,7 @@ python3 -m venv .venv
 | [Sakura v1.0](https://github.com/SakuraLLM/SakuraLLM) | `sakura` / `1.0` | `sakura` |
 | [Sakura v2.0beta1](https://huggingface.co/SakuraLLM/Sakura-14B-Qwen3-v2.0beta1-GGUF) | `sakura` / `2.0beta1`，省略 system 消息，上文按原文和译文配对 | `sakura2` |
 
-词典可写成 `{"柑奈":["柑奈","女主角"],"学園":"学院"}`。`Partial` 按本次原文匹配词条，`Full` 发送全部词条。选用远程服务时，原文、词典、启用的上文和所填密钥会发往该服务。请确认地址可信。工作台使用页面填写的配置，命令行使用下方的配置文件或环境变量。
+词典可写成 `{"柑奈":["柑奈","女主角"],"学園":"学院"}`。`Partial` 按本次原文匹配词条，`Full` 发送全部普通词条。用 **术语表 → 锁定译名 → 写入词表** 或 `{"星乃":["星野","角色","lock"]}` 固定译名。匹配时优先长词，区分精确写法与全半角别名，跳过脚本与标签属性。选用远程服务时，原文、词典、启用的上文和所填密钥会发往该服务。请确认地址可信。工作台使用页面填写的配置，命令行使用下方的配置文件或环境变量。
 
 ## MTool 命令行
 
@@ -79,6 +117,7 @@ python3 -m venv .venv
 {
   "task_list": ["ManualTransFile.json"],
   "endpoint": ["http://127.0.0.1:8080/v1/chat/completions"],
+  "api_protocol": "chat_completions",
   "model": "galtransl",
   "model_type": "galtransl",
   "model_version": "4",
@@ -88,6 +127,8 @@ python3 -m venv .venv
   "max_workers": 1,
   "batch_size": 1,
   "context_size": 0,
+  "context_mode": "smart",
+  "context_chars": 1024,
   "max_tokens": 512,
   "timeout": 120,
   "retries": 2,
@@ -99,9 +140,11 @@ python3 -m venv .venv
 
 - `task_list` 可列出多份文件。JSON 为原文到译文的对象，例 `{"こんにちは":"","朝だ":"天亮了","はい":null}`。CSV 需要 `Original Text` 和 `Machine translation` 两列。已有非空且不同于原文的译文会保留。
 - `max_workers` 控制并发。多个 `endpoint` 按批次轮流使用。`batch_size` 控制单次合并的相邻单行条数，两项均为 1 至 64。行数或控制符不匹配时，批次会拆开逐条重试。多行条目保留原换行符，一行失败就保留整个条目。
-- `context_size` 为之前可参考的行数，0 关闭。并发时按文件顺序分段，各段独立使用历史。需要连续剧情时建议使用单线程。`max_tokens` 限制单次输出，`timeout` 单位为秒，`retries` 控制额外重试次数。
+- `context_size` 为之前可参考的行数，0 关闭。建议先用 3 句。`context_mode=smart` 会过滤短菜单，按章节标记划分场景，同一场景内按批次顺序翻译。旧配置默认 `all`，并发时各分段独立保留历史。`context_chars` 限制原译合计字符数，默认 1024。
+- 游戏文本中的反引号、嵌套变量、函数参数及常见装饰符会原样恢复。纯脚本无需模型，模板里的可见日文仍可翻译。控制符顺序或数量异常时保留原条目。
+- `max_tokens` 限制单次输出，`timeout` 单位为秒，`retries` 控制额外重试次数。
 - `save_frequency` 决定累计更新多少条后保存，收尾时也会保存。部分条目失败时退出码为 1，检查报错并重新执行即可。正常译文与原文相同时，同目录的 `.mtool-progress.json` 可避免重复请求，仅在对应文件内容匹配时生效。
-- 可用 `LLM_ENDPOINT`、`LLM_MODEL`、`LLM_PROMPT`、`LLM_TIMEOUT`、`LLM_WORKERS`、`LLM_HISTORY` 覆盖命令行配置。需认证时通过环境变量 `LLM_API_KEY` 提供密钥。配置文件中的 `api_key` 会被忽略。
+- `api_protocol` 选择 `chat_completions`（默认）或 `responses`，请同时填写对应接口的完整地址。可用 `LLM_PROTOCOL`、`LLM_ENDPOINT`、`LLM_MODEL`、`LLM_PROMPT`、`LLM_TIMEOUT`、`LLM_WORKERS`、`LLM_HISTORY`、`LLM_HISTORY_MODE`、`LLM_HISTORY_CHARS` 覆盖命令行配置。需认证时通过环境变量 `LLM_API_KEY` 提供密钥。配置文件中的 `api_key` 会被忽略。
 
 ### 从旧版迁移
 
@@ -109,8 +152,17 @@ python3 -m venv .venv
 
 升级 **Translator++** 时，请停用旧代理，在工作台切换到 **Translator++**，点 **启动服务**，再点 **复制地址**。插件的 Target URL 应为 `http://127.0.0.1:1500/v1/chat/completions`。清空 System Message Template，Body Message Template 只填 `${SOURCE_TEXT}`。更改模型或术语后要重启该服务。旧版直接加载 GGUF 的用法见 [Translator++ 独立运行指南](Translator++/README.md)。
 
+## 打包 Windows 程序
+
+在 Windows x64 的干净 Python 3.12 环境中，从仓库根目录执行以下 PowerShell 命令。脚本将工作台和 MTool 命令行分别打包，保留已存在的同名文件。指定其他目录可使用 `-Output .\dist-preview`。本地 GGUF 模式仍需单独安装依赖并从源码启动。
+
+```powershell
+python -m pip install -r requirements.txt pyinstaller
+.\scripts\build-windows.ps1
+```
+
 ## 验证与参考
 
-在仓库根目录运行 `python -m pip install -r tests/requirements.txt`，再运行 `python -X utf8 -m unittest discover -s tests -v`。测试使用模拟模型及本机回环服务，覆盖接口、控制符、保存恢复、停止任务与 Translator++ 子进程。真实模型的译文质量和具体游戏的显示效果仍需实机检查。
+在仓库根目录运行 `python -m pip install -r tests/requirements.txt`，再运行 `python -X utf8 -m unittest discover -s tests -v`。用 `node --test tests/review.test.js tests/model-profile.test.js` 检查复用、校对和连接预设。测试使用模拟模型及本机回环服务，覆盖接口、控制符、保存恢复、停止任务与 Translator++ 子进程。真实模型的译文质量和具体游戏的显示效果仍需实机检查。
 
-多行处理的背景见 [换行与上下文讨论](https://github.com/fkiliver/RPGMaker_LLM_Translator/issues/26)。按错误类型重试和跳过资源路径可对照 [GalTransl 8.5.2](https://github.com/GalTransl/GalTransl/releases/tag/8.5.2) 与 [8.6.1](https://github.com/GalTransl/GalTransl/releases/tag/8.6.1) 的更新说明。
+多行处理的背景见 [换行与上下文讨论](https://github.com/fkiliver/RPGMaker_LLM_Translator/issues/26)。游戏更新后复用旧译的流程可参考 [LinguaGacha FAQ](https://github.com/neavo/LinguaGacha/wiki/FAQ)。多种上游协议的社区实践见 [GalTransl 8.6.2](https://github.com/GalTransl/GalTransl/releases/tag/8.6.2)。

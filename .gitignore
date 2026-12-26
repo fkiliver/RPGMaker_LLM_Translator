@@ -13,3 +13,8 @@ config.json
 *.pyc
 glossary.json
 *.translated.json
+*.progress.json
+*.review.json
+model-profile.json
+/dist/
+/build/

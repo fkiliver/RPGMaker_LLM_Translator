@@ -1,6 +1,5 @@
 """Translator++ 的本地 Chat Completions 批量翻译服务。"""
 
-from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, closing
 import json
@@ -11,7 +10,9 @@ import re
 from fastapi import FastAPI, HTTPException, Request
 import uvicorn
 
-from llm import HTTPBackend, TranslationError, create_backend, read_dictionary, translate, worker_count
+from llm import (HTTPBackend, TranslationError, create_backend, logical_lines, outer_spans,
+                 read_dictionary, translate, worker_count)
+from Mtool.context import Window
 
 # 全局字典，只会将相关项传入模型。
 global_dicts = [
@@ -30,8 +31,10 @@ def port():
 async def lifespan(app):
     state = app.state
     state.history = int(os.getenv("LLM_HISTORY", "3"))
-    if state.history < 0:
-        raise ValueError("LLM_HISTORY 不可为负数")
+    state.mode = os.getenv("LLM_HISTORY_MODE", "all")
+    state.chars = int(os.getenv("LLM_HISTORY_CHARS", "1024"))
+    if not 0 <= state.history <= 1000 or state.mode not in ("all", "smart") or not 16 <= state.chars <= 32768:
+        raise ValueError("请检查 LLM_HISTORY、LLM_HISTORY_MODE、LLM_HISTORY_CHARS")
     state.workers = worker_count()
     state.terms = read_dictionary(global_dicts)
     with closing(create_backend()) as backend:
@@ -48,26 +51,66 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
-_SG = re.compile(r"<SG[^:>]*(?::(?P<value>[^>]*))?>")
+_SG = re.compile(r"<SG[^:>\r\n<]*[:>]")
 
 
-def data_translate(state, data, history):
-    """SG 格式只翻译值，保留标签名、冒号及标签外的文本。"""
-    def run(text):
-        return translate(state.backend, text, history, (), state.terms)
+def _surface(text):
+    # Preserve offsets into the original string, including CRLF, while hiding game syntax.
+    chars = list(text)
+    for start, end, kind in outer_spans(text):
+        if kind != "break":
+            chars[start:end] = [" "] * (end - start)
+    return "".join(chars)
 
-    def replace(match):
-        value = match["value"]
-        if not value:
-            return match.group()
-        result = run(value)
-        if ">" in result:
-            raise TranslationError("译文中出现了额外的 SG 标签结束符")
-        return match.group()[:-len(value) - 1] + result + ">"
 
-    if _SG.search(data):
-        return _SG.sub(replace, data)
-    return run(data)
+def _fields(data):
+    if "<SG" not in data:
+        return
+    surface = _surface(data)
+    pos = 0
+    while (start := surface.find("<SG", pos)) >= 0:
+        header = _SG.match(surface, start)
+        if not header:
+            raise TranslationError("SG 标签头未闭合，请检查原文")
+        pos = header.end()
+        if header[0].endswith(">"):
+            yield pos - 1, pos - 1
+            continue
+        end = surface.find(">", pos)
+        if end < 0 or surface.find("<SG", pos, end) >= 0:
+            raise TranslationError("SG 标签嵌套或未闭合，请检查原文")
+        yield pos, end
+        pos = end + 1
+
+
+def _valid_field(text):
+    return not re.search(r"<SG|>", _surface(text))
+
+
+def _valid_plain(text):
+    return "<SG" not in text or "<SG" not in _surface(text)
+
+
+def data_translate(state, data, window):
+    # Parse the entire row before sending any of it. SG names and wrapper text never enter history.
+    fields = list(_fields(data))
+    valid = _valid_field if fields else _valid_plain
+    smart = window.size and window.smart
+    out, updates, pos = [], [], 0
+    for start, end in fields or [(0, len(data))]:
+        out.append(data[pos:start])
+        pos = end
+        if fields and start == end:
+            continue  # An empty field or flag is not a scene break.
+        value = data[start:end]
+        for source, ending in logical_lines(value) if smart else [(value, "")]:
+            result = translate(state.backend, source, window.for_text(source), (), state.terms, valid=valid)
+            out.extend((result, ending))
+            if smart:
+                window.add(source, result)
+            elif window.size:
+                updates.append((source, result))
+    return "".join(out) + data[pos:], updates
 
 
 def _parse_batch(body):
@@ -91,16 +134,20 @@ def batch_translate(body: dict, request: Request):
         raise HTTPException(415, "请使用 application/json")
     rows = _parse_batch(body)
     state = request.app.state
-    history = deque(maxlen=state.history)
+    history = Window(state.history, state.mode, state.chars)
     results = []
-    # 一组任务共享已完成组的真实译文，后续请求不会读到本批内容。
-    for start in range(0, len(rows), state.workers):
-        group = rows[start:start + state.workers]
-        context = tuple(history)
-        futures = [state.executor.submit(data_translate, state, row, context) for row in group]
-        for row, future in zip(group, futures):
+    # Requests never share history. A story turn depends on the previous translation.
+    width = 1 if state.mode == "smart" and state.history else state.workers
+    for start in range(0, len(rows), width):
+        group = rows[start:start + width]
+        # Serial dialogue owns its window. Parallel workers see a frozen group snapshot.
+        snapshot = history if history.smart else history.copy()
+        futures = [state.executor.submit(data_translate, state, row, snapshot) for row in group]
+        for future in futures:
             try:
-                result = future.result()
+                result, updates = future.result()
+                for source, target in updates:
+                    history.add(source, target)
             except TranslationError as exc:
                 for pending in futures:
                     pending.cancel()
@@ -108,8 +155,6 @@ def batch_translate(body: dict, request: Request):
                 logging.warning(detail)
                 raise HTTPException(502, detail) from None
             results.append(result)
-            if result != row:
-                history.append((row, result))
     content = json.dumps(results, ensure_ascii=False)
     return {"choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": "stop"}]}
 
@@ -122,7 +167,9 @@ def single_translate(text: str, request: Request):
         raise HTTPException(403, "仅接受同源或本地客户端的请求")
     state = request.app.state
     try:
-        return state.executor.submit(data_translate, state, text, ()).result()
+        history = Window(state.history, state.mode, state.chars)
+        result, _ = state.executor.submit(data_translate, state, text, history).result()
+        return result
     except TranslationError as exc:
         raise HTTPException(502, str(exc)) from None
 

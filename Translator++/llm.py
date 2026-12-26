@@ -5,43 +5,36 @@ from importlib.util import find_spec
 import json
 import math
 import multiprocessing
+from multiprocessing.pool import ThreadPool
 import os
 from pathlib import Path
 import re
+import sys
 
 import httpx
+
+# Standalone api.py is launched inside Translator++, outside the project import root.
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.append(str(Path(__file__).resolve().parents[1]))
+from Mtool import responses_api
+from Mtool.game_text import BREAK, needs_translation as contains_japanese, tokens, visible
+from Mtool.glossary import Glossary, Term, Protection
 
 
 class TranslationError(Exception):
     """可向客户端显示的错误。不要包含密钥、请求文本或上游响应体。"""
 
 
-_JAPANESE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f]")
-_RESOURCE = re.compile(
-    r"(?:^|[/\\])(?:audio|img|movies|fonts|pictures|bgm|bgs|se|me)[/\\]"
-    r"|\.(?:png|jpg|jpeg|ogg|webp|webm|m4a|rpgmvp|rpgmvo|rpgmvm|ogg_|png_|m4a_)$",
-    re.I,
-)
-
-
-def contains_japanese(text):
-    # 日文菜单也有纯汉字及半角片假名。资源名不能作为普通文本处理。
-    return bool(_JAPANESE.search(text) and not _RESOURCE.search(text.strip()))
-
-
-def _get_glossary(gpt_dicts):
-    lines = []
-    for item in gpt_dicts:
-        line = f"{item['src']}->{item['dst']}"
-        if item.get("info"):
-            line += f" #{item['info']}"
-        lines.append(line)
-    return "\n".join(lines)
-
-
 def _request(prompt, text, history, glossary, max_tokens):
     """历史元素为 (原文, 译文)。兼容旧脚本传入的纯译文列表。"""
-    pairs = [(None, h) if isinstance(h, str) else h for h in history]
+    # Direct GGUF callers can pass history that hasn't gone through the HTTP dialogue window.
+    pairs = []
+    for turn in history:
+        src, dst = (None, turn) if isinstance(turn, str) else turn
+        src = None if src is None else visible(src).strip()
+        dst = visible(dst).strip()
+        if dst and src != "":
+            pairs.append((src, dst))
     messages = []
     if prompt == "galtransl":
         system = ("你是一个视觉小说翻译模型，可以通顺地使用给定的术语表以指定的风格将日文翻译成简体中文，"
@@ -110,8 +103,11 @@ class Backend:
 
 
 class HTTPBackend(Backend):
-    def __init__(self, prompt, endpoint, model, timeout, api_key):
+    def __init__(self, prompt, endpoint, model, timeout, api_key, protocol="chat_completions"):
         super().__init__(prompt)
+        if protocol not in ("chat_completions", "responses"):
+            raise ValueError("LLM_PROTOCOL 应为 chat_completions 或 responses")
+        self.protocol = protocol
         if not model or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("LLM_MODEL 不能为空，LLM_TIMEOUT 必须为正数")
         self.endpoint = httpx.URL(endpoint)
@@ -126,9 +122,16 @@ class HTTPBackend(Backend):
 
     def complete(self, request):
         try:
-            response = self.client.post(self.endpoint, json={"model": self.model, "stream": False, **request})
+            body = {"model": self.model, "stream": False, **request}
+            if self.protocol == "responses":
+                body = responses_api.request(body)
+            response = self.client.post(self.endpoint, json=body)
             response.raise_for_status()
+            if self.protocol == "responses":
+                return responses_api.translation(response.json())
             return _content(response.json())
+        except responses_api.ResponseError as exc:
+            raise TranslationError(str(exc)) from None
         except httpx.HTTPStatusError as exc:
             raise TranslationError(f"上游模型返回 HTTP {exc.response.status_code}") from None
         except httpx.TimeoutException:
@@ -175,10 +178,11 @@ class LLM(Backend):
         context = multiprocessing.get_context("spawn")
         self.pool = context.Pool(num_process, initializer=_init_worker,
                                  initargs=(model_path, cuda_device, context.Value("i", 0)))
+        # Preserve AsyncResult.get() for legacy scripts. Only inference runs in the GPU processes.
+        self.tasks = ThreadPool(num_process)
 
     def translate(self, text, history=(), gpt_dicts=()):
-        request = self.request(text, history, _get_glossary(gpt_dicts))
-        return self.pool.apply_async(_process_translate, (request,))
+        return self.tasks.apply_async(translate, (self, text, tuple(history), tuple(gpt_dicts)))
 
     def batch_translate(self, datas):
         tasks = [self.translate(**data) for data in datas]
@@ -193,6 +197,8 @@ class LLM(Backend):
             raise TranslationError("本地 GGUF 推理失败，请检查模型文件、设备与上下文长度") from exc
 
     def close(self):
+        self.tasks.close()
+        self.tasks.join()
         self.pool.close()
         self.pool.join()
         _translate_checked.cache_clear()
@@ -205,23 +211,16 @@ def worker_count():
     return count
 
 
+def _entries(items):
+    for item in items:
+        yield Term(item["src"], item["dst"], item.get("info",""), item.get("lock",False))
+
+
 def read_dictionary(fallback):
-    """允许与 SakuraTranslator 共用 JSON 字典，未设置时保留脚本内的术语表。"""
     raw = os.getenv("LLM_DICT", "").strip()
-    if not raw:
-        return fallback
-    data = json.loads(raw)
-    if not isinstance(data, dict):
-        raise ValueError("LLM_DICT 应为 JSON 对象")
-    terms = []
-    for source, entry in data.items():
-        if isinstance(entry, str):
-            entry = [entry]
-        if (not source.strip() or not isinstance(entry, list) or len(entry) not in (1, 2)
-                or not all(isinstance(item, str) for item in entry) or not entry[0].strip()):
-            raise ValueError("LLM_DICT 每项应有非空原文，以及译文或 [译文, 备注]")
-        terms.append({"src": source, "dst": entry[0], "info": entry[1] if len(entry) > 1 else ""})
-    return terms
+    if raw:
+        return Glossary.from_dict(json.loads(raw))
+    return Glossary(_entries(fallback))
 
 
 def create_backend(default_prompt="galtransl"):
@@ -233,50 +232,76 @@ def create_backend(default_prompt="galtransl"):
         prompt, os.getenv("LLM_ENDPOINT", "http://127.0.0.1:8080/v1/chat/completions"),
         os.getenv("LLM_MODEL", prompt).strip(), float(os.getenv("LLM_TIMEOUT", "120")),
         os.getenv("LLM_API_KEY", "").strip(),
+        os.getenv("LLM_PROTOCOL", "chat_completions").strip().lower(),
     )
 
 
-# 带结束标记的占位符避免把控制符后的数字当成编号；保护原文中已有的同形字符串。
-_CONTROL = re.compile(
-    r"控制符【\d+】|\$\{dat\[\d+\]\}|\$dat\[\d+\]|%\d+"
-    r"|\\(?:[A-Za-z0-9]+(?:\[[^\]\r\n]*\]|<[^>\r\n]*>)|[A-Za-z{}\\$.|<>^!])"
-)
-_BREAK = re.compile(r"\r\n?|\n")
+def outer_spans(text):
+    """A display template may contain both '>' and line breaks. Only split around it."""
+    opening = None
+    for part in tokens(text):
+        if text[part.start:part.end] == "`":
+            if opening is None:
+                opening = part.start
+            else:
+                yield opening, part.end, "literal"
+                opening = None
+        elif opening is None:
+            yield part.start, part.end, part.kind
+    if opening is not None:
+        yield opening, len(text), "broken"
 
 
-def _layout(text):
-    return [(bool(line.strip()), _CONTROL.findall(line)) for line in _BREAK.split(text)]
+def logical_lines(text):
+    cursor = 0
+    for start, end, kind in outer_spans(text):
+        if kind == "break":
+            yield text[cursor:start], text[start:end]
+            cursor = end
+    yield text[cursor:], ""
 
 
 @lru_cache(maxsize=1024)
-def _translate_checked(llm, text, history, glossary):
-    """只缓存校验通过的结果。每行的控制符顺序、空行和原换行符都应保持。"""
-    counter = 0
+def _translate_checked(llm, text, history, terms, valid=None):
+    # Terms are immutable values. Changing the dictionary or history invalidates a cached translation.
+    glossary = Glossary(terms)
+    counter = 1
     for _ in range(llm.retries + 1):
-        mapping = {}
-
-        def protect(match):
-            nonlocal counter
-            counter += 1
-            key = f"控制符【{counter}】"
-            mapping[key] = match.group()
-            return key
-
-        masked = _CONTROL.sub(protect, text)
-        terms = "".join(f"{key}->{key}\n" for key in mapping) + glossary
-        result = llm.complete(llm.request(masked, history, terms.rstrip()))
-        if _layout(masked) == _layout(result):
-            restored = _CONTROL.sub(lambda match: mapping[match.group()], result)
-            if _layout(text) == _layout(restored):
-                endings = iter(_BREAK.findall(text))
-                return _BREAK.sub(lambda _: next(endings), restored)
+        try:
+            plan = Protection(text, glossary, protect_all=True, start=counter)
+        except ValueError as error:
+            raise TranslationError(str(error)) from None
+        counter = plan.next
+        if not contains_japanese(plan.masked):
+            result = plan.masked
+        else:
+            hints = plan.hints(plan.masked)
+            hints.extend(term.line() for term in terms if not term.lock)
+            result = llm.complete(llm.request(plan.masked, history, "\n".join(hints)))
+        try:
+            if len(BREAK.findall(plan.masked)) != len(BREAK.findall(result)):
+                continue
+            endings = iter(BREAK.findall(plan.masked))
+            restored = plan.restore(BREAK.sub(lambda _: next(endings), result))
+            # The same words can be valid dialogue but corrupt an enclosing SG field.
+            if valid is None or valid(restored):
+                return restored
+        except ValueError:
+            continue
     raise TranslationError(f"尝试 {llm.retries + 1} 次后，控制符或行结构仍与原文不一致")
 
 
-def translate(llm, text, history=(), local_dicts=(), global_dicts=()):
-    """支持列表、生成器和元组，按相关术语内容而非对象标识缓存。"""
+def translate(llm, text, history=(), local_dicts=(), global_dicts=(), *, valid=None):
     if not contains_japanese(text):
         return text
-    terms = list(local_dicts)
-    terms.extend(item for item in global_dicts if llm.full_dictionary or item["src"] in text)
-    return _translate_checked(llm, text, tuple(history), _get_glossary(terms))
+    local = {term.src: term for term in _entries(local_dicts)}
+    glossary = global_dicts if isinstance(global_dicts, Glossary) else Glossary(_entries(global_dicts))
+    if local:
+        glossary = Glossary((*local.values(), *(t for t in glossary.entries if t.src not in local)))
+    history = tuple(h if isinstance(h, str) else tuple(h) for h in history)
+    # Preserve resource rows in mixed records without breaking a multi-line embedded expression.
+    if BREAK.search(text) and any(kind == "resource" for _, _, kind in outer_spans(text)):
+        return "".join(translate(llm, line, history, (), glossary, valid=valid) + ending
+                       for line, ending in logical_lines(text))
+    selected = glossary.entries if llm.full_dictionary else (term for _, _, term in glossary.matches(text))
+    return _translate_checked(llm, text, history, tuple(dict.fromkeys(selected)), valid)

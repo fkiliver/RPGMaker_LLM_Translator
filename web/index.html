@@ -4,6 +4,9 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RPGMaker · 翻译工作台</title>
 <link rel="stylesheet" href="/style.css">
+<script src="/game-text.js" defer></script>
+<script src="/review.js" defer></script>
+<script src="/model-profile.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -15,6 +18,8 @@
 <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8z" fill="currentColor"/></symbol>
 <symbol id="spark" viewBox="0 0 24 24"><path d="M10 5q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8zm9-3v6m-3-3h6"/></symbol>
 <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+<symbol id="archive" viewBox="0 0 24 24"><path d="M3 4h18v5H3zM5 9v11h14V9m-9 4h4"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M5 12l4 4L19 6"/></symbol>
 </defs></svg>
 <header><div class="wrap row">
 <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#ac94ff" d="M0 4h4V0h15v4h4v15H10l-6 6v-6H0z"/><path fill="#70dfda" d="M12 10h16v4h4v12h-5v6l-6-6h-9z"/><path d="M16 15h3v4h-3zm8 0h3v4h-3z" fill="#171430"/></svg>RPGMaker <span>翻译工作台</span></div>
@@ -24,10 +29,11 @@
 <main class="wrap">
 <div id="notice" role="status" hidden></div>
 <input type="file" id="file" accept=".json" hidden>
+<input type="file" id="memoryFile" accept=".json" hidden>
 <section class="banner" id="hero">
 <div class="tag"><i></i> MTOOL &nbsp; / &nbsp; JSON</div>
 <h1>翻译游戏文本</h1>
-<p>导入 MTool 导出的 JSON 文件，保留已有译文和游戏控制符。</p>
+<p>打开 MTool JSON 或工作台进度文件，保留已有译文和游戏控制符。</p>
 <div class="group"><button class="primary" id="open"><svg><use href="#folder"/></svg>选择文件</button><button id="demo" class="text">打开示例 <svg><use href="#arrow"/></svg></button></div>
 </section>
 <section id="bridgeHero" class="banner" hidden>
@@ -38,7 +44,7 @@
 </section>
 <section id="project" class="row" hidden>
 <div><h2 id="title"></h2><p id="summary"></p></div>
-<div class="group"><button id="replace"><svg><use href="#folder"/></svg>换文件</button><button id="export"><svg><use href="#save"/></svg>导出 JSON</button><button id="run" class="primary"><svg><use href="#play"/></svg>开始翻译</button><button id="stop" hidden>停止翻译</button></div>
+<div class="group"><button id="replace"><svg><use href="#folder"/></svg>换文件</button><button id="reuse" title="导入之前翻好的 JSON，只填补完全匹配的待译项"><svg><use href="#archive"/></svg>复用旧译</button><button id="export"><svg><use href="#save"/></svg>导出 JSON</button><button id="checkpoint" hidden><svg><use href="#save"/></svg>保存进度</button><button id="run" class="primary"><svg><use href="#play"/></svg>开始翻译</button><button id="stop" hidden>停止翻译</button></div>
 </section>
 <div class="bar row">
 <button id="edit" title="编辑模型连接"><span class="chip"><svg><use href="#spark"/></svg></span><span><b id="profileName"></b><small id="connection"></small></span></button>
@@ -50,34 +56,87 @@
 <p>清空 System Message Template，将 Body Message Template 设为 <code>${SOURCE_TEXT}</code>。修改模型或术语后，请重新启动服务。关闭本地工作台进程也会停止服务。</p>
 </section>
 <section id="progress" class="panel" hidden><div class="row"><b id="state"></b><span id="stats"></span></div><progress value="0" max="1"></progress><div id="errors"></div></section>
+<div id="memoryNote" hidden class="row"><span id="memorySummary"></span><button id="undoReuse" class="text">撤销复用</button></div>
 <section id="workspace" class="panel">
 <div class="row toolbar"><h2>文本预览 <span id="count">0</span></h2>
-<div class="group" id="tools" hidden><input id="search" type="search" placeholder="搜索原文或译文" aria-label="搜索文本"><select id="filter" aria-label="筛选状态"><option value="all">全部文本</option><option value="todo">待译</option><option value="ready">已有译文</option></select></div></div>
+<div class="group" id="tools" hidden><input id="search" type="search" placeholder="搜索原文或译文" aria-label="搜索文本"><select id="filter" aria-label="筛选状态"><option value="all">全部文本</option><option value="todo">待译</option><option value="ready">已有译文</option><option value="skip">原样保留</option><option value="review">需复核</option><option value="control">控制符变化</option><option value="lines">换行变化</option><option value="path">资源路径变化</option><option value="invalid">异常输出</option><option value="kana">残留假名</option><option value="term">术语未命中</option></select></div></div>
+<div id="quality" hidden class="row">
+<div class="group" aria-label="校对筛选">
+<button data-filter="todo">待译 <b></b></button>
+<button data-filter="ready">已有译文 <b></b></button>
+<button data-filter="skip">原样保留 <b></b></button>
+<button data-filter="review">需复核 <b></b></button>
+</div>
+<div class="group">
+<button id="saveProgress" class="text" title="只供工作台继续翻译，保留已确认的同文标记，不含连接设置"><svg><use href="#archive"/></svg>保存进度</button>
+<button id="report" class="text" title="导出需复核行及每一项的原因"><svg><use href="#save"/></svg>校对报告</button>
+</div>
+</div>
 <div id="empty">
 <svg viewBox="0 0 96 72" aria-hidden="true"><path d="M20 24v-9h9V8h22v7h21v9h6v28h-6v7H22v-7h-6V24z" fill="#4c4379"/><path fill="#a398d9" d="M36 16h34v27H36z"/><path fill="#6555a3" d="M41 22h21v3H41zm0 7h14v3H41z"/><path d="M16 28h64v26h-5v6H21v-6h-5z" fill="#7d6ccc"/><path d="M45 41h4v-4h4v4h4v4h-4v4h-4v-4h-4zM7 16h3v4h4v3h-4v4H7v-4H3v-3h4zm76 24h3v4h4v3h-4v4h-3v-4h-4v-3h4z" fill="#c9baff"/></svg>
 <strong>拖放 JSON 文件到这里</strong><p>文件只在本机打开，开始翻译后才会向模型发送文本。</p>
 </div>
-<div id="table" hidden><div class="columns"><span>#</span><span>日文原文</span><span>中文译文</span></div><div id="rows"></div>
+<div id="table" hidden><div class="columns"><span>#</span><span>日文原文</span><span>中文译文</span><span>操作</span></div><div id="rows"></div>
 <div class="row pages"><p id="range"></p><div class="group"><button id="prev" aria-label="上一页">←</button><button id="next" aria-label="下一页">→</button></div></div></div>
 </section>
 </main>
+<dialog id="memoryDialog" class="wide">
+<div class="row"><h2>复用旧译</h2><button type="button" class="text" id="closeMemory" aria-label="关闭复用预览">✕</button></div>
+<p id="memoryName"></p>
+<div id="reuseStats"></div>
+<p id="reuseDetails"></p>
+<div id="candidates"></div>
+<div class="row pager"><button id="older" aria-label="上一页候选">←</button><span id="reusePage"></span><button id="newer" aria-label="下一页候选">→</button></div>
+<div class="row foot"><button class="text" id="selectMemory">取消全选</button><button class="primary" id="confirmMemory"></button></div>
+</dialog>
+<dialog id="compareDialog">
+<div class="row"><h2 id="compareHeading">单句重译</h2><button id="closeCompare" class="text" aria-label="关闭重译">✕</button></div>
+<small>日文原文</small><div id="redoSource"></div>
+<div class="row"><small>当前译文</small><button class="text" id="keepSource" title="确认同文后批量翻译将跳过此条">保留原文</button></div><div id="redoBefore"></div>
+<details class="portable" id="historyPanel" hidden>
+<summary id="historySummary">本次上文</summary>
+<p id="historyGuide"></p><div id="historyChoices"></div>
+</details>
+<label>候选译文<textarea id="redoAfter" rows="4" placeholder="请求模型后可继续编辑"></textarea></label>
+<p id="redoNote" role="status"></p>
+<div class="row foot"><button id="requestRedo"><svg><use href="#spark"/></svg>请求重译</button><button id="acceptRedo" class="primary"><svg><use href="#check"/></svg>采用译文</button></div>
+</dialog>
 <dialog id="dialog">
 <form id="config">
 <div class="row"><h2 id="heading">模型设置</h2><button type="button" class="text" id="close" aria-label="关闭">✕</button></div>
 <div id="modelPanel">
+<div class="pairs"><label>上游协议<select name="api_protocol"><option value="chat_completions">Chat Completions</option><option value="responses">Responses</option></select></label>
+<label>提示词模板<select name="profile"><option value="galtransl:4">GalTransl v4</option><option value="galtransl:3.8">GalTransl v3.8</option><option value="galtransl:3.7">GalTransl v3.7</option><option value="sakura:2.0beta1">Sakura 2.0 beta 1</option><option value="sakura:1.0">Sakura 1.0</option></select></label></div>
 <label>上游服务地址<input name="endpoint" type="url" required value="http://127.0.0.1:8080/v1/chat/completions" spellcheck="false"></label>
-<div class="pairs"><label>提示词模板<select name="profile"><option value="galtransl:4">GalTransl v4</option><option value="galtransl:3.8">GalTransl v3.8</option><option value="galtransl:3.7">GalTransl v3.7</option><option value="sakura:2.0beta1">Sakura 2.0 beta 1</option><option value="sakura:1.0">Sakura 1.0</option></select></label><label>模型 ID<input name="model" required value="galtransl" spellcheck="false"></label></div>
+<p id="protocolNote" hidden>使用非流式 Responses，请求带 store=false。输出上限包含推理用量。请确认服务支持此协议。</p>
 <label>API 密钥（可选）<input name="api_key" type="password" autocomplete="off" placeholder="仅保留在当前页面和运行中的任务内"></label>
+<div class="lookup"><label>模型 ID<input name="model" required value="galtransl" spellcheck="false"></label>
+<button id="listModels" type="button" title="只向所填服务请求模型列表，使用上方密钥，不发送文本或词典">读取模型列表</button></div>
+<label id="modelChoices" hidden>从服务选择模型<select id="models"></select></label>
 <div class="pairs"><label>并发数<input name="max_workers" type="number" required min="1" max="64" value="1"></label><label>历史条数<input name="context_size" type="number" required min="0" max="1000" value="0"></label>
+<label>上文选择<select name="context_mode"><option value="smart">智能剧情</option><option value="all">相邻译文</option></select></label>
+<label>原译合计字符上限<input name="context_chars" required type="number" min="16" max="32768" value="1024"></label>
 <label>每批句数（仅 MTool）<input name="batch_size" type="number" required min="1" max="64" value="1"></label><label>输出上限（tokens）<input name="max_tokens" type="number" required min="1" value="512"></label>
 <label>超时（秒）<input name="timeout" required type="number" min="1" max="3600" value="120"></label><label>重试次数<input name="retries" required type="number" min="0" max="9" value="2"></label></div>
-<p>模型需单独启动。使用远程地址时，游戏原文和匹配的术语会发给该服务。设置仅在当前页面有效。</p>
+<p>历史条数填 0 关闭。智能剧情会跳过菜单，遇章节标记清空，同一场景的批次按顺序翻译。单句重译可以逐条选择上文。</p>
+<p>读取列表向所填服务发送查询和已填密钥。翻译时会发送正文、术语和启用的上文。设置仅在当前页面有效。</p>
+<details class="portable"><summary>与 SakuraTranslator 共用模型预设</summary>
+<p>保存标准接口地址、协议、模型 ID 和模板。请单独配置密钥和词表。</p>
+<input type="file" accept=".json" id="modelFile" hidden>
+<div class="group"><button type="button" id="importModel">导入预设</button><button type="button" id="exportModel">导出预设</button></div></details>
 </div>
 <div id="termsPanel" hidden><label>术语匹配<select name="dict_mode"><option value="Partial">按原文匹配</option><option value="Full">完整词表</option></select></label>
-<label>术语 JSON<textarea id="terms" rows="9" placeholder='{"星乃":["星乃","女主角"],"魔法使い":"魔法师"}'></textarea></label>
+<div id="termEditor">
+<div class="pairs"><label>日文原名<input id="termKey" placeholder="星乃" autocomplete="off"></label>
+<label>指定译名<input id="termTarget" placeholder="星野" autocomplete="off"></label></div>
+<label>备注（选填）<input id="termNote" placeholder="角色名，女主角" autocomplete="off"></label>
+<div class="row"><label class="checkLine"><input id="lockTerm" type="checkbox" checked>锁定译名</label><button type="button" id="saveTerm">写入词表</button></div>
+<p id="termResult" role="status">锁定后将直接还原指定译名。普通术语只给模型作参考。</p>
+</div>
+<label>术语 JSON<textarea id="terms" rows="6" placeholder='{"星乃":["星乃","女主角"],"魔法使い":"魔法师"}'></textarea></label>
 <input type="file" id="termFile" accept=".json" hidden>
 <div class="group"><button type="button" id="readTerms">导入词表</button><button type="button" id="writeTerms">导出词表</button></div>
-<p>可与 SakuraTranslator 共用 JSON 词表。每个词条填入译文，或使用包含译文和备注的数组。</p></div>
+<p>可与 SakuraTranslator 共用 JSON 词表。优先匹配长词，忽略控制符和脚本参数。锁定的词条会带有第三项 "lock"。</p></div>
 <div id="trialPanel" hidden><label>日文原文<textarea id="japanese" rows="3" maxlength="4096">「おはよう、今日はいい天気だね。」</textarea></label><label>中文译文<textarea readonly id="chinese" rows="3" placeholder="试译结果将在这里显示"></textarea></label><p>向当前上游发送一次 MTool 试译请求，不修改任务内容。</p></div>
 <p id="problem" role="alert"></p><button type="submit" class="primary" id="apply">应用设置</button>
 </form></dialog>

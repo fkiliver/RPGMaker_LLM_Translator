@@ -1,11 +1,21 @@
-"""OpenAI-compatible chat completions for Japanese game text."""
+"""OpenAI-compatible chat and Responses translation for Japanese game text."""
 
 import re
 import time
 import unicodedata
-from collections import deque
 
 import requests
+
+if __package__:
+    from . import responses_api
+    from .game_text import BREAK, MARKER, RESOURCE, needs_translation, tokens, signature
+    from .glossary import Protection
+    from .context import Window
+else:
+    import responses_api
+    from game_text import BREAK, MARKER, RESOURCE, needs_translation, tokens, signature
+    from glossary import Protection
+    from context import Window
 
 
 class TranslationError(RuntimeError):
@@ -16,17 +26,8 @@ class InvalidOutput(TranslationError):
     pass
 
 
-_JAPANESE = re.compile(r"[\u3040-\u30ff\u3400-\u4DBF\u4E00-\u9FFF\uff66-\uff9f]")
-_RESOURCE = re.compile(
-    r"(?:^|[/\\])(?:audio|img|movies|fonts|pictures|bgm|bgs|se|me)[/\\]"
-    r"|\.(?:[a-z0-9]{3}|jpeg|webp|webm|rpgmvp|rpgmvo|rpgmvm|ogg_|png_|m4a_)$",
-    re.I,
-)
-_CONTROLS = re.compile(
-    r"\\(?:[a-zA-Z]+(?:\[[^\]\r\n]*\]|<[^>\r\n]*>)?|[{}\\$.|<>^!])"
-    r"|\$(?:\{dat\[\d+\]\}|dat\[\d+\])|%\d+"
-)
-_CONTROL_OR_KANA = re.compile(_CONTROLS.pattern + r"|(?P<kana>[\uff66-\uff9f]+)")
+_KANA = re.compile(r"[\uff66-\uff9f]+")
+_SEPARATORS = re.compile(f"({BREAK.pattern})")
 _GAL_SYSTEM = (
     "你是一个视觉小说翻译模型，可以通顺地使用给定的术语表以指定的风格将日文翻译成简体中文，"
     "并联系上下文正确使用人称代词，注意不要混淆使役态和被动态的主语和宾语，"
@@ -39,32 +40,22 @@ _SAKURA_SYSTEM = (
 _SIMPLE_PROMPT = "将下面的日文文本翻译成中文："
 
 
-def needs_translation(text):
-    return any(_JAPANESE.search(line) and not _RESOURCE.search(line.strip()) for line in text.splitlines())
-
-
 def _model_text(text):
-    # Normalize kana runs together so voiced marks compose, without folding game syntax.
-    def convert(match):
-        return unicodedata.normalize("NFKC", match["kana"]) if match["kana"] else match[0]
-
-    return "".join(
-        line if _RESOURCE.search(line.strip()) else _CONTROL_OR_KANA.sub(convert, line)
-        for line in text.splitlines(keepends=True)
-    )
-
-
-def _glossary(config, text):
-    if not config["use_dict"]:
-        return ""
-    return "\n".join(
-        entry for source, entry in config["terms"].items()
-        if config["dict_mode"].lower() == "full" or source in text
-    )
+    # Normalize voiced kana in prose only. Do not change a plugin argument or a path.
+    if not _KANA.search(text):
+        return text
+    def convert(s):
+        return _KANA.sub(lambda m: unicodedata.normalize("NFKC", m[0]), s)
+    parts, start = [], 0
+    for item in tokens(text):
+        parts.extend((convert(text[start:item.start]), text[item.start:item.end]))
+        start = item.end
+    return "".join(parts) + convert(text[start:])
 
 
-def make_request(text, config, history=()):
-    glossary = _glossary(config, text)
+def make_request(text, config, history=(), hints=()):
+    terms = config["terms"].prompt(text, config["dict_mode"].lower() == "full")
+    glossary = "\n".join(filter(None, [*hints, terms]))
     family = config["model_type"]
     version = str(config["model_version"]).lower().removeprefix("v")
     messages = []
@@ -130,16 +121,21 @@ def _validate(original, translation):
         text = text[:-2] + "」"
     if not text or re.search(r"</?think>", text, re.I) or "\0" in text:
         raise InvalidOutput("模型输出为空或含思考内容")
-    if _CONTROLS.findall(original) != _CONTROLS.findall(text):
+    if RESOURCE.search(text) and original.strip() != text:
+        raise InvalidOutput("译文含新增的资源路径")
+    if signature(original) != signature(text):
         raise InvalidOutput("RPGMaker 控制符不匹配")
     leading = original[:len(original) - len(original.lstrip())]
     trailing = original[len(original.rstrip()):]
     return leading + text + trailing
 
 
-def _request(lines, config, history, api_idx, cancelled):
+def _request(lines, config, history, api_idx, cancelled, hints=()):
     url = config["endpoint"][api_idx]
-    data = make_request("\n".join(lines), config, history)
+    data = make_request("\n".join(lines), config, history, hints)
+    use_responses = config["api_protocol"] == "responses"
+    if use_responses:
+        data = responses_api.request(data)
     headers = {}
     if config.get("api_key"):
         headers["Authorization"] = "Bearer " + config["api_key"]
@@ -159,7 +155,15 @@ def _request(lines, config, history, api_idx, cancelled):
             elif not 200 <= status < 300:
                 raise TranslationError(f"HTTP {status}，请检查 endpoint、模型名称和密钥")
             else:
-                result = _parse_reply(response, config["max_tokens"]).splitlines()
+                if use_responses:
+                    try:
+                        result = BREAK.split(responses_api.translation(response.json()).strip())
+                    except responses_api.ResponseError as error:
+                        raise TranslationError(str(error)) from None
+                    except ValueError:
+                        raise InvalidOutput("Responses 返回的内容不是有效 JSON") from None
+                else:
+                    result = BREAK.split(_parse_reply(response, config["max_tokens"]))
                 if len(result) != len(lines):
                     raise InvalidOutput("译文行数不一致")
                 return [_validate(src, dst) for src, dst in zip(lines, result)]
@@ -169,43 +173,79 @@ def _request(lines, config, history, api_idx, cancelled):
             if len(lines) > 1:
                 raise  # Split malformed batches instead of guessing row correspondence.
             error = exc
-            data["frequency_penalty"] = 0.8
+            if not use_responses:
+                data["frequency_penalty"] = 0.8
         if attempt == config["retries"] or cancelled():
             raise error
         time.sleep(min(0.5 * 2**attempt, 4))
 
 
 def translate_text(text, config, history=(), api_idx=0, cancelled=lambda: False):
-    context = deque(history, maxlen=config["context_size"])
+    return _translate_record(text, config, Window.from_config(config, history), api_idx, cancelled)
 
-    # Never return a partially translated entry when a single line fails.
-    def translate_line(match):
-        line = match.group()
-        if not needs_translation(line):
-            return line
-        translated = _request([line], config, context, api_idx, cancelled)[0]
-        context.append((line, translated))
-        return translated
 
-    return re.sub(r"[^\r\n]+", translate_line, text)
+def _translate_record(text, config, context, api_idx, cancelled):
+    """Use the original display text for context selection, never a masked or translated name."""
+    try:
+        protection = Protection(text, config["terms"])
+        # Keep empty lines: smart mode treats them as explicit breaks between scenes.
+        parts = _SEPARATORS.split(protection.masked)
+        # An opening and closing display backtick may be in different requests.
+        # Remove just those delimiters from the history view, never from the actual result.
+        ticks = ({key for key, value in protection.mapping.items() if value == "`"}
+                 if context.size and len(parts) > 1 and "`" in text else ())
+
+        def history_line(value):
+            if not ticks:
+                return value
+            return MARKER.sub(lambda m: " " if m[0] in ticks else m[0], value)
+
+        for i in range(0, len(parts), 2):
+            line = parts[i]
+            source = protection.expand_source(history_line(line)) if context.size else line
+            if ticks and line.strip() and not source.strip():
+                continue  # A delimiter alone is not a blank scene break.
+            if needs_translation(line):
+                parts[i] = _request([line], config, context.for_text(source), api_idx,
+                                    cancelled, protection.hints(line))[0]
+            if context.size and i + 1 < len(parts):
+                # A line containing only pinned names can still be a completed turn.
+                context.add(source, protection.expand(history_line(parts[i])))
+        return protection.restore("".join(parts))
+    except ValueError as exc:
+        raise InvalidOutput(str(exc)) from None
 
 
 def translate_batch(lines, config, history, api_idx, cancelled):
     """Return one translation or TranslationError per input, in source order."""
+    context = history if isinstance(history, Window) else Window.from_config(config, history)
     if len(lines) > 1:
         try:
-            return _request(lines, config, history, api_idx, cancelled)
-        except InvalidOutput:
+            plans, hints, start = [], [], 1
+            for line in lines:
+                plan = Protection(line, config["terms"], start=start)
+                if not needs_translation(plan.masked):
+                    raise InvalidOutput("仅含锁定专名或控制符")
+                plans.append(plan)
+                start = plan.next
+                hints.extend(plan.hints(plan.masked))
+            previous = context.for_text("\n".join(lines)) if context.size else ()
+            translated = _request([p.masked for p in plans], config, previous, api_idx, cancelled, hints)
+            return [p.restore(t) for p, t in zip(plans, translated)]
+        except (InvalidOutput, ValueError):
             pass
         except TranslationError as exc:
             return [exc] * len(lines)
     results = []
-    for text in lines:
+    for i, text in enumerate(lines):
         try:
-            translated = translate_text(text, config, history, api_idx, cancelled)
-            if config["context_size"]:
-                history = (*history, (text, translated))[-config["context_size"]:]
+            # A partial multi-line translation must not enter later prompts if restoration fails.
+            local = context.copy() if i + 1 < len(lines) and BREAK.search(text) else context
+            translated = _translate_record(text, config, local, api_idx, cancelled)
             results.append(translated)
         except TranslationError as exc:
+            translated = None
             results.append(exc)
+        if i + 1 < len(lines):
+            context.add(text, translated)
     return results

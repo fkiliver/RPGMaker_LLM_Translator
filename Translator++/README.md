@@ -65,7 +65,8 @@ $reply.choices[0].message.content | ConvertFrom-Json
 ### 控制符和多行文本
 
 - 后端将 `${dat[1]}`、`$dat[1]`、`\C[1]`、`%1` 等识别到的控制符替换为带分隔符的占位符，避免编号与紧随的数字合并。每行校验顺序、数量及空行布局，成功后恢复原控制符和换行格式。
-- `<SG説明:自由行動の説明です>` 这类 SG 标签仅翻译冒号后的值，保留标签名和外部文本。嵌套标签及游戏自定义语法仍需单独检查。
+- `<SG説明:自由行動の説明です>` 这类 SG 标签仅翻译冒号后的值，保留标签名和外部文本。模板插值或函数参数里的 `>` 不会提前结束字段。SG 标签未闭合或互相嵌套时，服务会拒绝整批并提示行号。
+- `LLM_HISTORY_MODE=smart` 且历史条数大于 0 时，按原文顺序处理同一请求中的字段和对白。菜单和控制符不占用对白条数，场景标记会清空上文。不同请求之间不共享上文。示例见[锁定词表](../docs/examples/story-terms.json)。
 - 输入格式错误会返回 HTTP 422，上游异常或结构校验多次失败会返回 HTTP 502 和出错行号。该批次不会返回错位的部分结果。请缩小批次、检查控制符或提高输出上限后重试。独立运行 `api.py` 时还可查看同目录的 `log.log`。
 
 ## 独立运行的配置
@@ -76,13 +77,16 @@ $reply.choices[0].message.content | ConvertFrom-Json
 | --- | --- | --- |
 | `PORT` | `1500` | 仅监听 `127.0.0.1`。改变端口后同步修改插件的 Target URL |
 | `LLM_ENDPOINT` | `http://127.0.0.1:8080/v1/chat/completions` | 上游完整 HTTP(S) 地址，避免指向服务自身 |
+| `LLM_PROTOCOL` | `chat_completions` | 支持 `responses`，切换时请同时将上游地址改为对应的 `/v1/responses`。Translator++ 的 Target URL 保持原样 |
 | `LLM_MODEL` | 与 `LLM_PROMPT` 相同 | 上游识别的模型 ID 或别名 |
 | `LLM_PROMPT` | `galtransl` | `galtransl`、`sakura`、`sakura2`，见[模板选择](../README.md#地址模型和词典) |
 | `LLM_API_KEY` | 空 | 可选的上游 Bearer 密钥 |
 | `LLM_TIMEOUT` | `120` | HTTP 超时秒数 |
 | `LLM_WORKERS` | `2` | 所有请求共享的翻译线程数，至少 1 |
 | `LLM_HISTORY` | `3` | 本批已完成组中最多参考多少条原译文，0 关闭。批次间不共享上文 |
-| `LLM_DICT` | 脚本内的 `global_dicts` | JSON 词典，例 `{"七海":["七海","人名"]}`，设为 `{}` 清空 |
+| `LLM_HISTORY_MODE` | `all` | `smart` 开启历史后按顺序处理剧情，过滤短菜单，遇章节标记清空 |
+| `LLM_HISTORY_CHARS` | `1024` | 原译合计字符上限，保留完整句对 |
+| `LLM_DICT` | 脚本内的 `global_dicts` | JSON 词典，例 `{"七海":["七海","人名","lock"]}`，省略第三项则只提示译名，设为 `{}` 清空 |
 | `LLM_DICT_MODE` | `Partial` | `Partial` 按原文匹配，`Full` 全量传入 |
 | `LLM_MAX_TOKENS` | `512` | 每次推理的最大输出 token 数 |
 | `LLM_RETRIES` | `2` | 行结构或控制符校验的额外重试次数，0 至 9 |
