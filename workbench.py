@@ -30,7 +30,7 @@ HOST = "127.0.0.1"
 PORT = 1510
 BRIDGE_PORT = 1500
 ASSETS = {"index.html": "text/html", "app.js": "text/javascript",
-          "style.css": "text/css", "art.svg": "image/svg+xml"}
+          "style.css": "text/css", "art.png": "image/png"}
 
 
 class Options(BaseModel):

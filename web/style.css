@@ -26,8 +26,8 @@ button.text:hover,#edit:hover,nav button:hover{background:#cfbdff0c;color:var(--
 button:focus-visible,input:focus,textarea:focus,select:focus{outline:2px solid #b79bff;outline-offset:2px}
 .group{gap:10px}
 main{padding-block:30px 56px}
-.banner{background:#282047 url(art.svg) right center/auto 100% no-repeat;position:relative;isolation:isolate;border-radius:18px;padding:34px 40px 35px;overflow:hidden;border:1px solid #483a73}
-.banner:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#282047 0%,#282047fa 27%,#282047b5 43%,transparent 66%);z-index:-1}
+.banner{background:#282047 url(art.png) right center/auto 100% no-repeat;position:relative;isolation:isolate;border-radius:18px;padding:34px 40px 35px;overflow:hidden;border:1px solid #483a73}
+.banner:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#282047 36%,#282047a8 46%,transparent 62%);z-index:-1}
 .tag{font:700 11px/18px Consolas,monospace;letter-spacing:2px;color:#c4adff;gap:8px}
 i{display:inline-block;width:7px;height:7px;background:#c4adff;box-shadow:4px 4px #8870c0;margin:0 4px 4px 0}
 h1{margin:12px 0 7px;font-size:33px;letter-spacing:1px;line-height:1.3}
@@ -86,5 +86,22 @@ dialog p{font-size:13px;margin:0 0 14px}
 #apply{width:100%}
 #termsPanel .group{margin-bottom:14px}
 [hidden]{display:none!important}
-@media(max-width:925px){.wrap{padding-inline:22px}.banner:before{background:linear-gradient(90deg,#282047fa 0%,#282047d8 40%,transparent 95%)}.banner p{width:60%}nav{gap:18px}.logo span{display:none}}
-@media(max-width:690px){.wrap{padding-inline:15px}header .row{flex-wrap:wrap;padding-top:14px}nav{order:3;width:100%;justify-content:center;gap:36px}nav button{padding:8px 0 13px}main{padding-top:18px}.banner{padding:22px 19px 140px;background-size:auto 65%;background-position:right bottom}.banner:before{background:linear-gradient(#282047 35%,#2820479c 55%,transparent 78%)}.banner p{width:100%;font-size:13px}h1{font-size:25px}.banner .group{margin-top:14px}.banner button{padding:10px 12px;font-size:14px}.bar{padding:12px 0 17px}.group{gap:8px;flex-wrap:wrap}button{padding:10px 11px}.toolbar,.pages,#instructions,#progress{padding:15px}.toolbar input{width:58%}#table>.columns{display:none}.columns{grid-template-columns:28px minmax(0,1fr);padding:12px;gap:8px}.columns textarea{grid-column:2}.logo{font-size:17px}#project h2{max-width:85vw}#empty{padding:28px 16px 40px}#project .group{gap:6px}#project button{font-size:13px;padding:9px 10px}dialog{padding:16px}}
+@media(max-width:925px){
+  .wrap{padding-inline:22px}
+  .banner{background-position:right -50px center;padding-inline:28px}
+  .banner:before{background:linear-gradient(90deg,#282047 26%,#282047e6 47%,transparent 65%)}
+  .banner h1{font-size:clamp(24px,3.6vw,32px)}
+  .banner p{width:51%}
+  nav{gap:18px}
+  .logo span{display:none}
+}
+@media(max-width:690px){.wrap{padding-inline:15px}header .row{flex-wrap:wrap;padding-top:14px}nav{order:3;width:100%;justify-content:center;gap:36px}nav button{padding:8px 0 13px}main{padding-top:18px}
+.banner{
+  --art-height:clamp(160px,38vw,220px);
+  padding:22px 19px var(--art-height);
+  background-size:auto var(--art-height);
+  background-position:91% bottom;
+}
+.banner:before{background:linear-gradient(to top,transparent calc(var(--art-height) * .74),#282047 var(--art-height))}
+#bridgeHero h1{font-size:clamp(21px,6.5vw,25px)}
+.banner p{width:100%;font-size:13px}h1{font-size:25px}.banner .group{margin-top:14px}.banner button{padding:10px 12px;font-size:14px}.bar{padding:12px 0 17px}.group{gap:8px;flex-wrap:wrap}button{padding:10px 11px}.toolbar,.pages,#instructions,#progress{padding:15px}.toolbar input{width:58%}#table>.columns{display:none}.columns{grid-template-columns:28px minmax(0,1fr);padding:12px;gap:8px}.columns textarea{grid-column:2}.logo{font-size:17px}#project h2{max-width:85vw}#empty{padding:28px 16px 40px}#project .group{gap:6px}#project button{font-size:13px;padding:9px 10px}dialog{padding:16px}}

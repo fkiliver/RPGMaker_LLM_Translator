@@ -4,15 +4,54 @@ from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 import threading
 import time
 import unittest
 from unittest.mock import patch
+from urllib.parse import urljoin, urlsplit
 
 from fastapi.testclient import TestClient
 import httpx
 
 import workbench
+
+
+class WorkbenchAssetsTests(unittest.TestCase):
+    def test_home_and_local_artwork(self):
+        with TestClient(workbench.app, base_url="http://127.0.0.1:1510") as client:
+            def read(path, media_type):
+                response = client.get(path)
+                self.assertEqual(response.status_code, 200, path)
+                self.assertEqual(response.headers["content-type"].split(";")[0], media_type, path)
+                self.assertTrue(response.content, path)
+                return response
+
+            home = read("/", "text/html")
+            self.assertIn('href="/style.css"', home.text)
+            self.assertIn('src="/app.js"', home.text)
+            read("/app.js", "text/javascript")
+            css = read("/style.css", "text/css")
+            images = set(re.findall(r"""url\(\s*['"]?([^'")\s]+)['"]?\s*\)""", css.text))
+            images = {urljoin("/style.css", src) for src in images if not src.startswith(("data:", "#"))}
+            self.assertTrue(images, "Missing local banner artwork")
+            types = {".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp"}
+            for src in images:
+                with self.subTest(image=src):
+                    url = urlsplit(src)
+                    self.assertFalse(url.scheme or url.netloc, "Artwork must be available offline")
+                    suffix = os.path.splitext(url.path)[1].lower()
+                    image = read(src, types[suffix])
+                    if suffix == ".png":
+                        self.assertTrue(image.content.startswith(b"\x89PNG\r\n\x1a\n"))
+                    elif suffix == ".svg":
+                        self.assertIn(b"<svg", image.content)
+
+            # An existing file in web/ should also be inaccessible without an allowlist entry.
+            with patch.dict(workbench.ASSETS):
+                del workbench.ASSETS["app.js"]
+                self.assertEqual(client.get("/app.js").status_code, 404)
+            self.assertEqual(client.get("/README.md").status_code, 404)
 
 
 class LocalModel(BaseHTTPRequestHandler):
