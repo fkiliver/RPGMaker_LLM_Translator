@@ -8,25 +8,19 @@ import multiprocessing
 import os
 from pathlib import Path
 import re
+import sys
 
 import httpx
+
+# Standalone api.py is launched inside Translator++, outside the project import root.
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.append(str(Path(__file__).resolve().parents[1]))
+from Mtool import responses_api
+from Mtool.game_text import CONTROLS as _CONTROL, RESOURCE, needs_translation as contains_japanese
 
 
 class TranslationError(Exception):
     """可向客户端显示的错误。不要包含密钥、请求文本或上游响应体。"""
-
-
-_JAPANESE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f]")
-_RESOURCE = re.compile(
-    r"(?:^|[/\\])(?:audio|img|movies|fonts|pictures|bgm|bgs|se|me)[/\\]"
-    r"|\.(?:png|jpg|jpeg|ogg|webp|webm|m4a|rpgmvp|rpgmvo|rpgmvm|ogg_|png_|m4a_)$",
-    re.I,
-)
-
-
-def contains_japanese(text):
-    # 日文菜单也有纯汉字及半角片假名。资源名不能作为普通文本处理。
-    return bool(_JAPANESE.search(text) and not _RESOURCE.search(text.strip()))
 
 
 def _get_glossary(gpt_dicts):
@@ -110,8 +104,11 @@ class Backend:
 
 
 class HTTPBackend(Backend):
-    def __init__(self, prompt, endpoint, model, timeout, api_key):
+    def __init__(self, prompt, endpoint, model, timeout, api_key, protocol="chat_completions"):
         super().__init__(prompt)
+        if protocol not in ("chat_completions", "responses"):
+            raise ValueError("LLM_PROTOCOL 应为 chat_completions 或 responses")
+        self.protocol = protocol
         if not model or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("LLM_MODEL 不能为空，LLM_TIMEOUT 必须为正数")
         self.endpoint = httpx.URL(endpoint)
@@ -126,9 +123,16 @@ class HTTPBackend(Backend):
 
     def complete(self, request):
         try:
-            response = self.client.post(self.endpoint, json={"model": self.model, "stream": False, **request})
+            body = {"model": self.model, "stream": False, **request}
+            if self.protocol == "responses":
+                body = responses_api.request(body)
+            response = self.client.post(self.endpoint, json=body)
             response.raise_for_status()
+            if self.protocol == "responses":
+                return responses_api.translation(response.json())
             return _content(response.json())
+        except responses_api.ResponseError as exc:
+            raise TranslationError(str(exc)) from None
         except httpx.HTTPStatusError as exc:
             raise TranslationError(f"上游模型返回 HTTP {exc.response.status_code}") from None
         except httpx.TimeoutException:
@@ -233,19 +237,16 @@ def create_backend(default_prompt="galtransl"):
         prompt, os.getenv("LLM_ENDPOINT", "http://127.0.0.1:8080/v1/chat/completions"),
         os.getenv("LLM_MODEL", prompt).strip(), float(os.getenv("LLM_TIMEOUT", "120")),
         os.getenv("LLM_API_KEY", "").strip(),
+        os.getenv("LLM_PROTOCOL", "chat_completions").strip().lower(),
     )
 
 
-# 带结束标记的占位符避免把控制符后的数字当成编号；保护原文中已有的同形字符串。
-_CONTROL = re.compile(
-    r"控制符【\d+】|\$\{dat\[\d+\]\}|\$dat\[\d+\]|%\d+"
-    r"|\\(?:[A-Za-z0-9]+(?:\[[^\]\r\n]*\]|<[^>\r\n]*>)|[A-Za-z{}\\$.|<>^!])"
-)
 _BREAK = re.compile(r"\r\n?|\n")
 
 
 def _layout(text):
-    return [(bool(line.strip()), _CONTROL.findall(line)) for line in _BREAK.split(text)]
+    return [(bool(line.strip()), _CONTROL.findall(line), line if RESOURCE.search(line.strip()) else None)
+            for line in _BREAK.split(text)]
 
 
 @lru_cache(maxsize=1024)
@@ -277,6 +278,10 @@ def translate(llm, text, history=(), local_dicts=(), global_dicts=()):
     """支持列表、生成器和元组，按相关术语内容而非对象标识缓存。"""
     if not contains_japanese(text):
         return text
+    # Mixed records can contain both dialogue and asset names. Never send resource lines for translation.
+    if any(RESOURCE.search(line.strip()) for line in _BREAK.split(text)):
+        local_dicts, global_dicts = tuple(local_dicts), tuple(global_dicts)
+        return re.sub(r"[^\r\n]+", lambda match: translate(llm, match.group(), history, local_dicts, global_dicts), text)
     terms = list(local_dicts)
     terms.extend(item for item in global_dicts if llm.full_dictionary or item["src"] in text)
     return _translate_checked(llm, text, tuple(history), _get_glossary(terms))

@@ -24,6 +24,7 @@ DEFAULTS = {
     "task_list": ["ManualTransFile.json"],
     "endpoint": ["http://127.0.0.1:8080/v1/chat/completions"],
     "model": "galtransl",
+    "api_protocol": "chat_completions",
     "model_type": "galtransl",
     "model_version": "4",
     "use_dict": False,
@@ -59,6 +60,7 @@ def build_config(settings, use_env=True):
     if use_env:
         for key, field, convert in (
             ("LLM_ENDPOINT", "endpoint", str), ("LLM_MODEL", "model", str),
+            ("LLM_PROTOCOL", "api_protocol", str),
             ("LLM_API_KEY", "api_key", str), ("LLM_TIMEOUT", "timeout", float),
             ("LLM_WORKERS", "max_workers", int), ("LLM_HISTORY", "context_size", int),
         ):
@@ -70,6 +72,8 @@ def build_config(settings, use_env=True):
                 config["model_type"].lower(), "4"
             )
 
+    if config["api_protocol"] not in ("chat_completions", "responses"):
+        raise ValueError("api_protocol 应为 chat_completions 或 responses")
     family = str(config["model_type"]).strip().lower()
     config["model_type"] = {"sgaltransl": "galtransl", "sakura32b": "sakura"}.get(family, family)
     if config["model_type"] not in ("galtransl", "sakura", "sakura2"):

@@ -36,7 +36,7 @@ test('reject corrupted resources, reordered controls and invalid results, keep s
 });
 
 test('check placeholders per line, including tags and Translator++ markers', () => {
-  for (const token of ['\\N[1]','\\!','\\V<foo>','${dat[1]}','$dat[1]','%1','{2:N1}','<color=#fff>','</color>']) {
+  for (const token of ['\\N[1]','\\!','\\V<foo>','${dat[1]}','$dat[1]','%1','%2$04d','%s','{2:N1}','<color=#fff>','</color>','控制符【2】']) {
     const s = '森' + token + '\n夜';
     assert.deepEqual(review.structure(s,'森林' + token + '\n夜晚'),[]);
     assert.deepEqual(review.structure(s,'森林\n夜晚' + token),['control']);

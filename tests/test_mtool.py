@@ -30,6 +30,18 @@ def reply(text, reason="stop", status=200):
 
 
 class TestMtoolRequests(unittest.TestCase):
+    @patch("Mtool.translator.requests.Session.post")
+    def test_rich_text_arguments_and_inserted_paths(self, post):
+        source = "<color=#ff0>薬草</color> {0:N1} %2$04d"
+        correct = source.replace("薬草", "草药")
+        post.return_value = reply(correct)
+        self.assertEqual(translate_text(source, config()), correct)
+        for result in (correct.replace("{0:N1}", "{0}"), correct.replace("%2$04d", "%2$05d"),
+                       correct.replace("#ff0", "#ffa"), "img/草药.png"):
+            with self.subTest(result=result), self.assertRaises(TranslationError):
+                post.return_value = reply(result)
+                translate_text(source, config())
+
     @patch("Mtool.translator.requests.Session.post", autospec=True)
     def test_workbench_does_not_inherit_proxy_or_netrc(self, post):
         post.return_value = reply("小猫")

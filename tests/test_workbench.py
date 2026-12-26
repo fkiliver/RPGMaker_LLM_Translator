@@ -59,16 +59,37 @@ class LocalModel(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_GET(self):
+        self.server.received.append((self.path, self.headers.get("Authorization")))
+        if self.path == "/redirect/models":
+            self.send_response(302)
+            self.send_header("Location", "/v1/models")
+            self.end_headers()
+            return
+        if self.path != "/v1/models":
+            self.send_error(401, "hidden")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"data":[{"id":"local","path":"hidden"},{"id":"local"},{"id":"galtransl"},{"id":2}]}')
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.received.append((body, self.headers.get("Authorization")))
         if self.path == "/wait":
             self.server.started.set()
             self.server.resume.wait(10)
-        if body["messages"][-1]["content"].endswith("だめ"):
+        if body.get("messages",body.get("input"))[-1]["content"].endswith("だめ"):
             self.send_error(401, "must-not-be-forwarded")
             return
         output = {"choices": [{"message": {"content": "你好"}}]}
+        if self.path == "/v1/responses":
+            output = {"status":"completed","output":[
+                {"type":"reasoning","summary":[]},
+                {"type":"message","role":"assistant","status":"completed",
+                 "content":[{"type":"output_text","text":"你"},{"type":"output_text","text":"好"}]}
+            ]}
         data = json.dumps(output).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -136,6 +157,44 @@ class WorkbenchTests(unittest.TestCase):
         self.assertNotIn("must-not-be-forwarded", str(state))
         self.assertEqual(self.client.get(task + "/result").json(), {**data, "こんにちは": "你好"})
         self.assertEqual(len(self.model.received), 3)
+
+    def test_model_list_is_explicit_restricted_and_deduplicated(self):
+        root = self.config["endpoint"].removesuffix("/chat")
+        for route in ("/v1/responses", "/v1/chat/completions/"):
+            response = self.client.post("/api/models",json={"endpoint":root+route, "api_key":"test-value"})
+            self.assertEqual(response.json(),{"models":["local","galtransl"]})
+            self.assertEqual(self.model.received[-1],("/v1/models","Bearer test-value"))
+        for route in ("/wrong/responses","/redirect/chat/completions"):
+            response = self.client.post("/api/models",json={"endpoint":root+route})
+            self.assertEqual(response.status_code,502)
+            self.assertNotIn("hidden",response.text)
+        for endpoint in (root+"/custom",root+"/chat/completions?secret=x","http://127.0.0.1:1510/responses"):
+            response = self.client.post("/api/models",json={"endpoint":endpoint, "api_key":"hidden"})
+            self.assertEqual(response.status_code,422)
+            self.assertNotIn("hidden",response.text)
+        self.assertEqual(len(self.model.received),4)
+
+    def test_responses_trial_and_translator_bridge(self):
+        self.config.update(api_protocol="responses", api_key="test-value",
+                           endpoint=urljoin(self.config["endpoint"],"/v1/responses"))
+        response = self.client.post("/api/test",json={"config":self.config})
+        self.assertEqual(response.json(),{"translation":"你好"})
+        bridge = self.client.post("/api/bridge/start",json={"config":self.config})
+        self.assertEqual(bridge.status_code,200,bridge.text)
+        payload = {"messages":[{"role":"user","content":json.dumps(["こんにちは"])}]}
+        with httpx.Client(trust_env=False) as http:
+            response = http.post(bridge.json()["url"], json=payload)
+        self.assertEqual(json.loads(response.json()["choices"][0]["message"]["content"]),["你好"])
+        self.assertEqual(len(self.model.received),2)
+        for body,auth in self.model.received:
+            self.assertEqual(auth,"Bearer test-value")
+            self.assertFalse(body["store"])
+            self.assertFalse(body["stream"])
+            self.assertNotIn("messages",body)
+            self.assertNotIn("frequency_penalty",body)
+            self.assertEqual(body["max_output_tokens"],512)
+            self.assertEqual(body["model"],"local")
+            self.assertIn("こんにちは->你好",body["input"][-1]["content"])
 
     def test_invalid_export_does_not_replace_current_job(self):
         data = {"こんにちは": "人工校对"}

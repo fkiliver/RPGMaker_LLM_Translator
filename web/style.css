@@ -84,6 +84,10 @@ label{display:block;margin-bottom:14px;font-size:13px;min-width:0;color:#d4d5e6}
 label input,label select,label textarea{display:block;width:100%;margin-top:6px;color:#f8f7fc}
 dialog p{font-size:13px;margin:0 0 14px}
 #apply{width:100%}
+.lookup{display:flex;align-items:end;gap:12px;margin-bottom:14px}
+.lookup label{flex:1;margin:0}
+.lookup button{min-height:42px;flex:none;padding-inline:11px}
+#protocolNote{color:var(--lilac)}
 #termsPanel .group{margin-bottom:14px}
 [hidden]{display:none!important}
 #notice.success,#memoryNote{color:#a3f2e3;background:#193134;border:1px solid #285154}

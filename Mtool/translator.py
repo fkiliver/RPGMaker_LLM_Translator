@@ -1,4 +1,4 @@
-"""OpenAI-compatible chat completions for Japanese game text."""
+"""OpenAI-compatible chat and Responses translation for Japanese game text."""
 
 import re
 import time
@@ -6,6 +6,13 @@ import unicodedata
 from collections import deque
 
 import requests
+
+if __package__:
+    from . import responses_api
+    from .game_text import CONTROLS, RESOURCE, needs_translation
+else:
+    import responses_api
+    from game_text import CONTROLS, RESOURCE, needs_translation
 
 
 class TranslationError(RuntimeError):
@@ -16,17 +23,7 @@ class InvalidOutput(TranslationError):
     pass
 
 
-_JAPANESE = re.compile(r"[\u3040-\u30ff\u3400-\u4DBF\u4E00-\u9FFF\uff66-\uff9f]")
-_RESOURCE = re.compile(
-    r"(?:^|[/\\])(?:audio|img|movies|fonts|pictures|bgm|bgs|se|me)[/\\]"
-    r"|\.(?:[a-z0-9]{3}|jpeg|webp|webm|rpgmvp|rpgmvo|rpgmvm|ogg_|png_|m4a_)$",
-    re.I,
-)
-_CONTROLS = re.compile(
-    r"\\(?:[a-zA-Z]+(?:\[[^\]\r\n]*\]|<[^>\r\n]*>)?|[{}\\$.|<>^!])"
-    r"|\$(?:\{dat\[\d+\]\}|dat\[\d+\])|%\d+"
-)
-_CONTROL_OR_KANA = re.compile(_CONTROLS.pattern + r"|(?P<kana>[\uff66-\uff9f]+)")
+_CONTROL_OR_KANA = re.compile(CONTROLS.pattern + r"|(?P<kana>[\uff66-\uff9f]+)", CONTROLS.flags)
 _GAL_SYSTEM = (
     "你是一个视觉小说翻译模型，可以通顺地使用给定的术语表以指定的风格将日文翻译成简体中文，"
     "并联系上下文正确使用人称代词，注意不要混淆使役态和被动态的主语和宾语，"
@@ -39,17 +36,13 @@ _SAKURA_SYSTEM = (
 _SIMPLE_PROMPT = "将下面的日文文本翻译成中文："
 
 
-def needs_translation(text):
-    return any(_JAPANESE.search(line) and not _RESOURCE.search(line.strip()) for line in text.splitlines())
-
-
 def _model_text(text):
     # Normalize kana runs together so voiced marks compose, without folding game syntax.
     def convert(match):
         return unicodedata.normalize("NFKC", match["kana"]) if match["kana"] else match[0]
 
     return "".join(
-        line if _RESOURCE.search(line.strip()) else _CONTROL_OR_KANA.sub(convert, line)
+        line if RESOURCE.search(line.strip()) else _CONTROL_OR_KANA.sub(convert, line)
         for line in text.splitlines(keepends=True)
     )
 
@@ -130,7 +123,9 @@ def _validate(original, translation):
         text = text[:-2] + "」"
     if not text or re.search(r"</?think>", text, re.I) or "\0" in text:
         raise InvalidOutput("模型输出为空或含思考内容")
-    if _CONTROLS.findall(original) != _CONTROLS.findall(text):
+    if RESOURCE.search(text) and original.strip() != text:
+        raise InvalidOutput("译文含新增的资源路径")
+    if CONTROLS.findall(original) != CONTROLS.findall(text):
         raise InvalidOutput("RPGMaker 控制符不匹配")
     leading = original[:len(original) - len(original.lstrip())]
     trailing = original[len(original.rstrip()):]
@@ -140,6 +135,9 @@ def _validate(original, translation):
 def _request(lines, config, history, api_idx, cancelled):
     url = config["endpoint"][api_idx]
     data = make_request("\n".join(lines), config, history)
+    use_responses = config["api_protocol"] == "responses"
+    if use_responses:
+        data = responses_api.request(data)
     headers = {}
     if config.get("api_key"):
         headers["Authorization"] = "Bearer " + config["api_key"]
@@ -159,7 +157,15 @@ def _request(lines, config, history, api_idx, cancelled):
             elif not 200 <= status < 300:
                 raise TranslationError(f"HTTP {status}，请检查 endpoint、模型名称和密钥")
             else:
-                result = _parse_reply(response, config["max_tokens"]).splitlines()
+                if use_responses:
+                    try:
+                        result = responses_api.translation(response.json()).strip().splitlines()
+                    except responses_api.ResponseError as error:
+                        raise TranslationError(str(error)) from None
+                    except ValueError:
+                        raise InvalidOutput("Responses 返回的内容不是有效 JSON") from None
+                else:
+                    result = _parse_reply(response, config["max_tokens"]).splitlines()
                 if len(result) != len(lines):
                     raise InvalidOutput("译文行数不一致")
                 return [_validate(src, dst) for src, dst in zip(lines, result)]
@@ -169,7 +175,8 @@ def _request(lines, config, history, api_idx, cancelled):
             if len(lines) > 1:
                 raise  # Split malformed batches instead of guessing row correspondence.
             error = exc
-            data["frequency_penalty"] = 0.8
+            if not use_responses:
+                data["frequency_penalty"] = 0.8
         if attempt == config["retries"] or cancelled():
             raise error
         time.sleep(min(0.5 * 2**attempt, 4))

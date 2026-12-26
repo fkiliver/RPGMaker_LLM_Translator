@@ -96,13 +96,18 @@
 <form id="config">
 <div class="row"><h2 id="heading">模型设置</h2><button type="button" class="text" id="close" aria-label="关闭">✕</button></div>
 <div id="modelPanel">
+<div class="pairs"><label>上游协议<select name="api_protocol"><option value="chat_completions">Chat Completions</option><option value="responses">Responses</option></select></label>
+<label>提示词模板<select name="profile"><option value="galtransl:4">GalTransl v4</option><option value="galtransl:3.8">GalTransl v3.8</option><option value="galtransl:3.7">GalTransl v3.7</option><option value="sakura:2.0beta1">Sakura 2.0 beta 1</option><option value="sakura:1.0">Sakura 1.0</option></select></label></div>
 <label>上游服务地址<input name="endpoint" type="url" required value="http://127.0.0.1:8080/v1/chat/completions" spellcheck="false"></label>
-<div class="pairs"><label>提示词模板<select name="profile"><option value="galtransl:4">GalTransl v4</option><option value="galtransl:3.8">GalTransl v3.8</option><option value="galtransl:3.7">GalTransl v3.7</option><option value="sakura:2.0beta1">Sakura 2.0 beta 1</option><option value="sakura:1.0">Sakura 1.0</option></select></label><label>模型 ID<input name="model" required value="galtransl" spellcheck="false"></label></div>
+<p id="protocolNote" hidden>使用非流式 Responses，请求带 store=false。输出上限包含推理用量。请确认服务支持此协议。</p>
 <label>API 密钥（可选）<input name="api_key" type="password" autocomplete="off" placeholder="仅保留在当前页面和运行中的任务内"></label>
+<div class="lookup"><label>模型 ID<input name="model" required value="galtransl" spellcheck="false"></label>
+<button id="listModels" type="button" title="只向所填服务请求模型列表，使用上方密钥，不发送文本或词典">读取模型列表</button></div>
+<label id="modelChoices" hidden>从服务选择模型<select id="models"></select></label>
 <div class="pairs"><label>并发数<input name="max_workers" type="number" required min="1" max="64" value="1"></label><label>历史条数<input name="context_size" type="number" required min="0" max="1000" value="0"></label>
 <label>每批句数（仅 MTool）<input name="batch_size" type="number" required min="1" max="64" value="1"></label><label>输出上限（tokens）<input name="max_tokens" type="number" required min="1" value="512"></label>
 <label>超时（秒）<input name="timeout" required type="number" min="1" max="3600" value="120"></label><label>重试次数<input name="retries" required type="number" min="0" max="9" value="2"></label></div>
-<p>模型需单独启动。使用远程地址时，游戏原文和匹配的术语会发给该服务。设置仅在当前页面有效。</p>
+<p>读取列表只向所填服务发送查询和已填的密钥。翻译会向该服务发送文本和相关术语。设置仅在当前页面有效。</p>
 </div>
 <div id="termsPanel" hidden><label>术语匹配<select name="dict_mode"><option value="Partial">按原文匹配</option><option value="Full">完整词表</option></select></label>
 <label>术语 JSON<textarea id="terms" rows="9" placeholder='{"星乃":["星乃","女主角"],"魔法使い":"魔法师"}'></textarea></label>

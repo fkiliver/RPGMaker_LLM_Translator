@@ -2,11 +2,11 @@
 
 // All comparisons stay in this tab. No file names, glossary or old translations go to a model.
 const Review = (() => {
-  // Keep these in sync with Mtool/translator.py. Paths are checked per line, even inside dialogue.
+  // Keep these in sync with Mtool/game_text.py. Paths are checked per line, even inside dialogue.
   const resource = /(?:^|[/\\])(?:audio|img|movies|fonts|pictures|bgm|bgs|se|me)[/\\]|\.(?:[a-z0-9]{3}|jpeg|webp|webm|rpgmvp|rpgmvo|rpgmvm|ogg_|png_|m4a_)$/i;
   const japanese = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f]/;
   const kana = /[ぁ-ゖァ-ヺｦ-ﾟ]/;
-  const controls = /\\(?:[a-zA-Z]+(?:\[[^\]\r\n]*\]|<[^>\r\n]*>)?|[{}\\$.|<>^!])|\$(?:\{dat\[\d+\]\}|dat\[\d+\])|%\d+|\{\d+(?:[,:][^{}\r\n]*)?\}|<\/?(?:color|size|b|i|u|ruby|br)(?=[\s=>/])[^>\r\n]*>/gi;
+  const controls = /控制符【\d+】|\\(?:[a-z0-9]+(?:\[[^\]\r\n]*\]|<[^>\r\n]*>)|[a-z]+|[{}\\$.|<>^!])|\$(?:\{dat\[\d+\]\}|dat\[\d+\])|%(?:\d+\$)?[-+0]?\d*(?:\.\d+)?[sdifux]|%\d+|\{\d+(?:[,:][^{}\r\n]*)?\}|<\/?(?:color|size|b|i|u|ruby|br)(?=[\s=>/])[^<>\r\n]*>/gi;
   const breaks = /\r\n|\n|\r/;
   const labels = {
     control:'控制符变化', lines:'换行变化', path:'资源路径变化', invalid:'异常输出',

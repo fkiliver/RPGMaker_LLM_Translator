@@ -78,9 +78,51 @@ function readSettings() {
 }
 let config = readSettings();
 let panel;
+let discovery = 0;
+function resetLookup() {
+  discovery++;
+  $('models').replaceChildren();
+  show('modelChoices',false);
+  show('protocolNote',field('api_protocol').value === 'responses');
+  $('listModels').disabled = false;
+  $('listModels').textContent = '读取模型列表';
+}
+field('api_protocol').onchange = () => {
+  const input = field('endpoint');
+  const suffix = field('api_protocol').value === 'responses' ? 'responses' : 'chat/completions';
+  if (!/[?#]/.test(input.value)) input.value = input.value.replace(/\/v1\/(?:chat\/completions|responses)\/?$/, '/v1/' + suffix);
+  resetLookup();
+};
+field('endpoint').oninput = field('api_key').oninput = resetLookup;
+$('models').onchange = () => {
+  if ($('models').value) field('model').value = $('models').value;
+};
+$('listModels').onclick = async () => {
+  resetLookup();
+  const epoch = discovery;
+  $('problem').textContent = '';
+  $('listModels').disabled = true;
+  $('listModels').textContent = '读取中…';
+  try {
+    const {models} = await api('models',{endpoint:field('endpoint').value.trim(), api_key:field('api_key').value});
+    if (epoch !== discovery) return;
+    $('models').replaceChildren(new Option('请选择 · 共 ' + models.length + ' 个',''));
+    for (const model of models) $('models').append(new Option(model,model));
+    show('modelChoices',true);
+    $('models').focus();
+  } catch (e) {
+    if (epoch === discovery) $('problem').textContent = e.message;
+  } finally {
+    if (epoch === discovery) {
+      $('listModels').disabled = false;
+      $('listModels').textContent = '读取模型列表';
+    }
+  }
+};
 function showModel() {
   $('profileName').textContent = field('profile').selectedOptions[0].textContent;
-  $('connection').textContent = config.model + '  ·  ' + new URL(config.endpoint).host;
+  $('connection').textContent = config.model + '  ·  ' + new URL(config.endpoint).host +
+    (config.api_protocol === 'responses' ? '  ·  Responses' : '');
   $('termCount').textContent = Object.keys(config.dict).length;
 }
 function modal(name) {
@@ -90,6 +132,7 @@ function modal(name) {
   for (const el of form.querySelectorAll('[name]')) {
     if (Object.hasOwn(config, el.name)) el.value = config[el.name];
   }
+  resetLookup();
   $('terms').value = Object.keys(config.dict).length ? JSON.stringify(config.dict,null,2) : '';
   $('chinese').value = '';
   $('heading').textContent = {modelPanel:'模型设置',termsPanel:'术语表',trialPanel:'单句试译'}[panel];

@@ -1,6 +1,7 @@
 """本地翻译工作台。一次保留一个内存任务，仅监听回环地址。"""
 
 import argparse
+import json
 from collections import deque
 from contextlib import asynccontextmanager
 import multiprocessing
@@ -39,6 +40,7 @@ class Options(BaseModel):
     model_config = ConfigDict(extra="forbid")
     endpoint: str
     model: str
+    api_protocol: Literal["chat_completions", "responses"] = "chat_completions"
     model_type: Literal["galtransl", "sakura", "sakura2"] = "galtransl"
     model_version: str = "4"
     api_key: SecretStr = SecretStr("")
@@ -84,6 +86,12 @@ class Options(BaseModel):
 class Trial(BaseModel):
     config: Options
     text: str = Field("こんにちは", min_length=1, max_length=4096)
+
+
+class ModelLookup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    endpoint: str
+    api_key: SecretStr = SecretStr("")
 
 
 class Task(BaseModel):
@@ -208,6 +216,7 @@ class Bridge:
         if prompt == "sakura" and c["model_version"].lower().removeprefix("v") in {"2", "2.0", "2.0beta1"}:
             prompt = "sakura2"
         settings = dict(LLM_PROMPT=prompt, LLM_ENDPOINT=c["endpoint"],
+                        LLM_PROTOCOL=c["api_protocol"],
                         LLM_MODEL=c["model"], LLM_API_KEY=c["api_key"], LLM_TIMEOUT=str(c["timeout"]),
                         LLM_WORKERS=str(c["max_workers"]), LLM_HISTORY=str(c["context_size"]),
                         LLM_DICT_MODE=c["dict_mode"], LLM_MAX_TOKENS=str(c["max_tokens"]),
@@ -294,6 +303,38 @@ def trial(body: Trial):
         return {"translation": translate_text(body.text, body.config.mtool())}
     except TranslationError as error:
         raise HTTPException(502, str(error)) from None
+
+
+@app.post("/api/models")
+def models(body: ModelLookup):
+    """On demand only. Restrict discovery to a sibling route, never follow redirects."""
+    config = Options(endpoint=body.endpoint, model="lookup", api_key=body.api_key).settings()
+    url = urlsplit(config["endpoint"])
+    path = url.path.rstrip("/")
+    suffix = next((s for s in ("/chat/completions", "/responses") if path.endswith(s)), None)
+    if not suffix or url.query:
+        raise HTTPException(422, "无法推断模型列表地址。请手工填写模型 ID")
+    address = url._replace(path=path[:-len(suffix)] + "/models").geturl()
+    headers = {"Authorization": "Bearer " + config["api_key"]} if config["api_key"] else {}
+    try:
+        with httpx.stream("GET", address, headers=headers, trust_env=False, timeout=8, follow_redirects=False) as response:
+            if response.status_code != 200:
+                raise HTTPException(502, f"读取模型列表时服务返回 HTTP {response.status_code}，可手工填写模型 ID")
+            data = bytearray()
+            for chunk in response.iter_bytes():
+                if len(data) + len(chunk) > 2 * 1024 * 1024:
+                    raise HTTPException(502, "模型列表过大，请手工填写模型 ID")
+                data.extend(chunk)
+        raw = json.loads(data)
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "无法读取模型列表，请检查服务地址，或手工填写模型 ID") from None
+    if not isinstance(raw, dict) or not isinstance(raw.get("data"), list):
+        raise HTTPException(502, "模型列表格式异常，请手工填写模型 ID")
+    ids = [item.get("id") for item in raw["data"] if isinstance(item, dict)]
+    valid = [name for name in ids if isinstance(name, str) and name.strip() and name.isprintable()]
+    if not valid:
+        raise HTTPException(502, "服务未列出可用模型，请先加载模型或手工填写 ID")
+    return {"models": list(dict.fromkeys(valid))}
 
 
 @app.post("/api/jobs")

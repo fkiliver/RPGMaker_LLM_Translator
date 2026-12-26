@@ -34,6 +34,18 @@ class TranslatorTests(unittest.TestCase):
         self.assertEqual(result, source.replace("ねこ", "猫").replace("いぬ", "狗"))
         self.assertEqual(self.model.complete.call_count, 1)
 
+    def test_control_types_and_paths_in_mixed_records(self):
+        text = "img/魔法.png\r\n<color=red>薬草</color> {0} %2$04d\naudio/声.ogg"
+        self.model.complete.return_value = "控制符【1】草药控制符【2】 控制符【3】 控制符【4】"
+        self.assertEqual(llm.translate(self.model, text), text.replace("薬草", "草药"))
+        self.model.complete.assert_called_once()
+        prompt = self.model.complete.call_args.args[0]["messages"][-1]["content"]
+        self.assertNotIn(".png", prompt)
+        self.assertNotIn(".ogg", prompt)
+        self.model.complete.return_value = "img/魔法.png"
+        with self.assertRaises(llm.TranslationError):
+            llm.translate(self.model, "空だ")
+
     def test_displaced_controls_trigger_retry_then_valid_result_is_cached(self):
         source = "あ$dat[1]\nい$dat[2]"
         self.model.complete.side_effect = [
