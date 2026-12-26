@@ -5,9 +5,9 @@ import re
 import unicodedata
 
 if __package__:
-    from .game_text import tokens, MARKER, layout, signature
+    from .game_text import tokens, JAPANESE, MARKER, layout, signature
 else:
-    from game_text import tokens, MARKER, layout, signature
+    from game_text import tokens, JAPANESE, MARKER, layout, signature
 
 _VARIANT = re.compile(r"[\uff01-\uff5e]|[\uff66-\uff9d][\uff9e\uff9f]?|.[\u3099\u309a]|.", re.S)
 _INVALID = re.compile(r"[\x00\r\n]|</?think>", re.I)
@@ -115,6 +115,12 @@ class Protection:
         spans = list(tokens(source))
         if any(s.kind == "broken" for s in spans):
             raise ValueError("游戏文本中有未闭合的反引号、变量或调用，请先核对原文")
+        # A speaker label such as \N<係員> looks like prose to the model. Mask the
+        # entire record's controls, including adjacent variables, with one numbering
+        # scheme. Keep the existing wire format for ordinary numeric controls.
+        if not protect_all:
+            protect_all = any(s.kind == "control" and JAPANESE.search(source, s.start, s.end)
+                              for s in spans)
         ranges = [(s.start, s.end, source[s.start:s.end], "") for s in spans
                   if s.kind != "break" and (protect_all or s.kind != "control")]
         for a, b, term in glossary.matches(source, spans):

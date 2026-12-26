@@ -46,6 +46,18 @@ class TranslatorTests(unittest.TestCase):
         with self.assertRaises(llm.TranslationError):
             llm.translate(self.model, "空だ")
 
+    def test_japanese_control_arguments_hidden_from_translator_and_history(self):
+        prefix = r"\N<係員>\V[40]"
+        self.model.model_name = "sakura2"
+        self.model.complete.return_value = "控制符【1】控制符【2】的等级提升了！"
+        history = [(r"\FX[\N<村長>]「朝だ」", r"\FX[\N<村長>]「早晨」")]
+        self.assertEqual(llm.translate(self.model, prefix + "のレベルが上がった！", history),
+                         prefix + "的等级提升了！")
+        messages = self.model.complete.call_args.args[0]["messages"]
+        self.assertNotIn("係員", repr(messages))
+        self.assertNotIn("村長", repr(messages))
+        self.assertEqual([m["content"] for m in messages[:-1]], ["「朝だ」", "「早晨」"])
+
     def test_displaced_controls_trigger_retry_then_valid_result_is_cached(self):
         source = "あ$dat[1]\nい$dat[2]"
         self.model.complete.side_effect = [

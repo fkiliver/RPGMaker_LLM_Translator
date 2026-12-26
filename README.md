@@ -2,9 +2,11 @@
 
 在本机翻译 RPG Maker 游戏的日文文本。工作台可以试译、批量翻译和校对 MTool 文本，也能为 Translator++ 提供本地翻译服务。
 
-**[下载 v0.6.0 工作台 · Windows x64](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.6.0/RPGMaker-Workbench-v0.6.0-win-x64.exe)** · [版本说明与校验文件](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/tag/v0.6.0) · [图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki) · [常见问题](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/常见问题)
+**[下载 v0.6.1 工作台 · Windows x64](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.6.1/RPGMaker-Workbench-v0.6.1-win-x64.exe)** · [版本说明与校验文件](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/tag/v0.6.1) · [图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki) · [常见问题](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/常见问题)
 
-**v0.6.0 新增** [复用旧译](#游戏更新后复用旧译)、[专名锁定与可选上文](#试用专名与上文)、[保存进度与单句校对](#保存进度与导出)。反引号中的对白可以翻译，嵌套调用会按原样还原。
+**v0.6.1 修复**　工作台和 MTool 命令行会保护带日文参数的控制符，避免模型把姓名框内容翻译掉。因控制符不匹配而留空的条目可以直接重试。
+
+快速导航　[复用旧译](#游戏更新后复用旧译)、[专名锁定与可选上文](#试用专名与上文)、[保存进度与单句校对](#保存进度与导出)。反引号中的对白可以翻译，嵌套调用会按原样还原。
 
 Windows 用户双击工作台 EXE 即可打开浏览器，无需安装 Python。点 **打开示例** 就能预览、编辑和导出。实际翻译需要另备模型服务。游戏文本的提取和加载由 MTool 或 Translator++ 完成。
 
@@ -13,9 +15,9 @@ Windows 用户双击工作台 EXE 即可打开浏览器，无需安装 Python。
 | 手上的文件或工具 | 推荐入口 | 结果保存位置 |
 | --- | --- | --- |
 | MTool 导出的 `ManualTransFile.json` | [本地工作台](#本地工作台) · [导出和加载教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/MTool部署流程) | 浏览器下载新的 JSON，保留源文件 |
-| 多份 JSON 或 Translator++ 导出的 CSV | [下载 main.exe](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.6.0/main.exe) · [命令行配置](#mtool-命令行) | 先备份，再定期写回任务文件 |
+| 多份 JSON 或 Translator++ 导出的 CSV | [下载 main.exe](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.6.1/main.exe) · [命令行配置](#mtool-命令行) | 先备份，再定期写回任务文件 |
 | Translator++ 工程 | [插件设置](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/Translator--部署流程) · [按路径排除和回注](Translator++/README.md) | 在 Translator++ 中校对并回注 |
-| macOS、Linux 或需要直接加载 GGUF | [下载源码包](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.6.0/RPGMaker_LLM_Translator-v0.6.0.zip) · [手动启动](#手动启动) | 工作台使用 HTTP，独立的 [Translator++ 后端](Translator++/README.md#可选的-gguf-模式) 可加载 GGUF |
+| macOS、Linux 或需要直接加载 GGUF | [下载源码包](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.6.1/RPGMaker_LLM_Translator-v0.6.1.zip) · [手动启动](#手动启动) | 工作台使用 HTTP，独立的 [Translator++ 后端](Translator++/README.md#可选的-gguf-模式) 可加载 GGUF |
 
 两份 Windows EXE 均未做代码签名。可用发布页的 `SHA256SUMS.txt` 核对下载文件。若要在 Unity 游戏中直接翻译对白，请看 [SakuraTranslator](https://github.com/fkiliver/SakuraTranslator)。
 
@@ -53,6 +55,8 @@ Windows 用户双击工作台 EXE 即可打开浏览器，无需安装 Python。
 ![重译时选择需要的上文](docs/story-context.png)
 
 模板中可见的日文可以翻译，反引号和 `${…}` 内的调用保持原样。完整的脚本调用和代码块跳过模型。解析器只识别常见格式，不能推断所有自定义语法或没有标记的场景切换。建议用游戏副本先验证几段实际对白。
+
+**控制符保护**　遇到 `\N<店主>\V[2]` 这类带日文参数的控制符时，工作台和 MTool 会先用编号代替该条文本中的控制符，只翻译正文，再按原顺序还原。无需把姓名框和变量加入词表。参数里的姓名保留原文，缺失、重复或错序的标记会阻止写入。只有数字参数的普通控制符会沿用原有格式。
 
 ### 保存进度与导出
 
@@ -98,7 +102,7 @@ python3 -m venv .venv
 
 工作台默认使用 Chat Completions。上游支持 [Responses](https://developers.openai.com/api/docs/guides/migrate-to-responses) 时，可切换协议并核对 `/v1/responses`。两者均为非流式。Responses 请求设置 `store=false`，只携带本地选择的上下文，不发送温度、Top P 和频率惩罚。输出上限包含推理用量。未完成、工具调用、拒绝和含思考标签的响应会被拦截。远程服务实际如何处理数据请核对其说明。
 
-展开 **与 SakuraTranslator 共用模型预设**，可与 [SakuraTranslator v0.5.0 离线助手](https://github.com/fkiliver/SakuraTranslator/releases/tag/v0.5.0) 互导 `model-profile.json`。文件只保存标准接口地址、协议、模型 ID 和模板。导入前核对服务地址，导入后按需重新填入密钥并点 **应用设置**。自定义网关路径或带查询参数的地址需手填。
+展开 **与 SakuraTranslator 共用模型预设**，可与 [SakuraTranslator v0.5.1 离线助手](https://github.com/fkiliver/SakuraTranslator/releases/tag/v0.5.1) 互导 `model-profile.json`。文件只保存标准接口地址、协议、模型 ID 和模板。导入前核对服务地址，导入后按需重新填入密钥并点 **应用设置**。自定义网关路径或带查询参数的地址需手填。
 
 | 模型 | MTool 的 `model_type` / `model_version` | Translator++ 的 `LLM_PROMPT` |
 | --- | --- | --- |
@@ -148,7 +152,9 @@ python3 -m venv .venv
 
 ### 从旧版迁移
 
-从 v0.5.0 升级时，先在旧工作台导出当前译文和词表，关闭旧服务，再启动新版。普通 MTool JSON 可以直接继续使用。新版的 `*.progress.json` 用于恢复校对进度，回注游戏时使用 `*.translated.json`。历史条数默认是 0，需要连贯对白时可先试 3 句智能剧情。
+从 v0.6.0 或更早版本升级时，先导出译文和词表，关闭旧服务，再启动新版。备份旧词表后，可移除仅为原样保留控制符而添加的临时词条。普通 MTool JSON 可以继续使用。已有的错误译文请在工作台单独重译或手工校对。
+
+工作台的 `*.progress.json` 用于恢复校对进度，回注游戏时使用 `*.translated.json`。历史条数默认是 0，需要连贯对白时可先试 3 句智能剧情。
 
 `main.py` 与 `main_dev.py` 共用同一套翻译及恢复逻辑，后者额外在 `english_translations.log` 记录未出现汉字的翻译。旧的 `Sgaltransl` 拼写仍可读，MTool 保留 GalTransl 2.6 和 Sakura 0.8 / 0.9 / 0.10 的模板选择。旧配置请补填实际的 `model`。旧的 `last_processed` 游标不再决定跳过哪些条目，未保存的行会再次处理。
 
