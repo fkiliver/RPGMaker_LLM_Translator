@@ -4,7 +4,9 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RPGMaker · 翻译工作台</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/term-review.css">
 <script src="/game-text.js" defer></script>
+<script src="/term-review.js" defer></script>
 <script src="/review.js" defer></script>
 <script src="/model-profile.js" defer></script>
 <script src="/app.js" defer></script>
@@ -59,7 +61,8 @@
 <div id="memoryNote" hidden class="row"><span id="memorySummary"></span><button id="undoReuse" class="text">撤销复用</button></div>
 <section id="workspace" class="panel">
 <div class="row toolbar"><h2>文本预览 <span id="count">0</span></h2>
-<div class="group" id="tools" hidden><input id="search" type="search" placeholder="搜索原文或译文" aria-label="搜索文本"><select id="filter" aria-label="筛选状态"><option value="all">全部文本</option><option value="todo">待译</option><option value="ready">已有译文</option><option value="skip">原样保留</option><option value="review">需复核</option><option value="control">控制符变化</option><option value="lines">换行变化</option><option value="path">资源路径变化</option><option value="invalid">异常输出</option><option value="kana">残留假名</option><option value="term">术语未命中</option></select></div></div>
+<div class="group" id="tools" hidden><input id="search" type="search" placeholder="搜索原文或译文" aria-label="搜索文本"><select id="lineLimit" aria-label="每行参考宽度" title="设置可见文字的参考宽度"><option value="0">行宽不限</option><option value="12">每行 12 字</option><option value="18">每行 18 字</option><option value="24">每行 24 字</option><option value="32">每行 32 字</option><option value="40">每行 40 字</option></select><select id="filter" aria-label="筛选状态"><option value="all">全部文本</option><option value="todo">待译</option><option value="ready">已有译文</option><option value="skip">原样保留</option><option value="review">需复核</option><option value="control">控制符变化</option><option value="lines">换行变化</option><option value="path">资源路径变化</option><option value="invalid">异常输出</option><option value="kana">残留假名</option><option value="term">术语未命中</option><option value="number">数字或百分比变化</option><option value="quotes">对白引号变化</option><option value="address">句首称呼需核对</option><option value="width" disabled>超出参考行宽</option></select></div></div>
+<p id="widthNote" hidden>按全角字估算，两个半角计一字。动态变量和字号不计入，原有换行保持不变。</p>
 <div id="quality" hidden class="row">
 <div class="group" aria-label="校对筛选">
 <button data-filter="todo">待译 <b></b></button>
@@ -68,6 +71,7 @@
 <button data-filter="review">需复核 <b></b></button>
 </div>
 <div class="group">
+<button id="reuseLines" class="text" title="从已翻译的多行对白中查找完全相同的待译单行">复用分行</button>
 <button id="saveProgress" class="text" title="只供工作台继续翻译，保留已确认的同文标记，不含连接设置"><svg><use href="#archive"/></svg>保存进度</button>
 <button id="report" class="text" title="导出需复核行及每一项的原因"><svg><use href="#save"/></svg>校对报告</button>
 </div>
@@ -81,13 +85,18 @@
 </section>
 </main>
 <dialog id="memoryDialog" class="wide">
-<div class="row"><h2>复用旧译</h2><button type="button" class="text" id="closeMemory" aria-label="关闭复用预览">✕</button></div>
+<div class="row"><h2 id="reuseTitle">复用旧译</h2><button type="button" class="text" id="closeMemory" aria-label="关闭复用预览">✕</button></div>
 <p id="memoryName"></p>
 <div id="reuseStats"></div>
 <p id="reuseDetails"></p>
+<div id="firstPass" hidden>
+<b>先译整段，再核对分行</b>
+<p id="firstPassNote"></p>
+<button id="translateRest" type="button"></button>
+</div>
 <div id="candidates"></div>
-<div class="row pager"><button id="older" aria-label="上一页候选">←</button><span id="reusePage"></span><button id="newer" aria-label="下一页候选">→</button></div>
-<div class="row foot"><button class="text" id="selectMemory">取消全选</button><button class="primary" id="confirmMemory"></button></div>
+<div id="memoryPager" class="row pager"><button id="older" aria-label="上一页候选">←</button><span id="reusePage"></span><button id="newer" aria-label="下一页候选">→</button></div>
+<div id="memoryActions" class="row foot"><button class="text" id="selectMemory">取消全选</button><button class="primary" id="confirmMemory"></button></div>
 </dialog>
 <dialog id="compareDialog">
 <div class="row"><h2 id="compareHeading">单句重译</h2><button id="closeCompare" class="text" aria-label="关闭重译">✕</button></div>
@@ -97,6 +106,7 @@
 <summary id="historySummary">本次上文</summary>
 <p id="historyGuide"></p><div id="historyChoices"></div>
 </details>
+<label id="addressOption" class="checkLine" hidden><input type="checkbox" id="addressHint"><span id="addressNote"></span></label>
 <label>候选译文<textarea id="redoAfter" rows="4" placeholder="请求模型后可继续编辑"></textarea></label>
 <p id="redoNote" role="status"></p>
 <div class="row foot"><button id="requestRedo"><svg><use href="#spark"/></svg>请求重译</button><button id="acceptRedo" class="primary"><svg><use href="#check"/></svg>采用译文</button></div>
@@ -126,6 +136,7 @@
 <div class="group"><button type="button" id="importModel">导入预设</button><button type="button" id="exportModel">导出预设</button></div></details>
 </div>
 <div id="termsPanel" hidden><label>术语匹配<select name="dict_mode"><option value="Partial">按原文匹配</option><option value="Full">完整词表</option></select></label>
+<div class="group"><button id="discoverTerms" type="button">从当前文本提取专名</button><small id="discoverNote">仅在本机查找候选</small></div>
 <div id="termEditor">
 <div class="pairs"><label>日文原名<input id="termKey" placeholder="星乃" autocomplete="off"></label>
 <label>指定译名<input id="termTarget" placeholder="星野" autocomplete="off"></label></div>
@@ -135,7 +146,8 @@
 </div>
 <label>术语 JSON<textarea id="terms" rows="6" placeholder='{"星乃":["星乃","女主角"],"魔法使い":"魔法师"}'></textarea></label>
 <input type="file" id="termFile" accept=".json" hidden>
-<div class="group"><button type="button" id="readTerms">导入词表</button><button type="button" id="writeTerms">导出词表</button></div>
+<input type="file" id="mergeFile" accept=".json" hidden>
+<div class="group"><button type="button" id="readTerms" title="导入并替换当前词表">导入词表</button><button type="button" id="mergeTerms">合并词表</button><button type="button" id="writeTerms">导出词表</button></div>
 <p>可与 SakuraTranslator 共用 JSON 词表。优先匹配长词，忽略控制符和脚本参数。锁定的词条会带有第三项 "lock"。</p></div>
 <div id="trialPanel" hidden><label>日文原文<textarea id="japanese" rows="3" maxlength="4096">「おはよう、今日はいい天気だね。」</textarea></label><label>中文译文<textarea readonly id="chinese" rows="3" placeholder="试译结果将在这里显示"></textarea></label><p>向当前上游发送一次 MTool 试译请求，不修改任务内容。</p></div>
 <p id="problem" role="alert"></p><button type="submit" class="primary" id="apply">应用设置</button>

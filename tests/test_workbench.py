@@ -44,6 +44,8 @@ class WorkbenchAssetsTests(unittest.TestCase):
             self.assertIn('src="/app.js"', home.text)
             read("/app.js", "text/javascript")
             read("/game-text.js", "text/javascript")
+            read("/term-review.js", "text/javascript")
+            read("/term-review.css", "text/css")
             read("/review.js", "text/javascript")
             read("/model-profile.js", "text/javascript")
             css = read("/style.css", "text/css")
@@ -229,6 +231,24 @@ class WorkbenchTests(unittest.TestCase):
                 return state
             time.sleep(0.02)
         self.fail("job did not finish")
+
+    def test_defer_single_lines_once_only_without_changing_checkpoints_or_keys(self):
+        full = "朝だ\r\n昼だ"
+        data = {full: None, "朝だ": None, "昼だ": "", "森": "森", "人工": "人工译文"}
+        payload = {"config": self.config, "data": data, "identical": ["森"], "deferred": ["朝だ", "昼だ"]}
+        job = self.client.post("/api/jobs", json=payload).json()
+        path = "/api/jobs/" + job["id"]
+        state = self.wait_for_result(path)
+        self.assertEqual((state["deferred"], state["failures"], len(self.model.received)), (2, 0, 2))
+        self.assertEqual((job["total"], state["completed"], state["total"]), (3, 3, 3))
+        saved = self.client.get(path + "/checkpoint?with_state=true").json()
+        self.assertEqual(saved, {"data": {**data, full: "你好\r\n你好"}, "identical": ["森"]})
+        for invalid in [["森"], ["人工"], [full], ["不存在"]]:
+            self.assertEqual(self.client.post("/api/jobs", json={**payload, "deferred": invalid}).status_code, 422)
+        retry = self.client.post("/api/jobs", json={**saved, "config": self.config}).json()
+        state = self.wait_for_result("/api/jobs/" + retry["id"])
+        self.assertEqual((state["deferred"], len(self.model.received)), (0, 4))
+        self.assertEqual((state["completed"], state["total"]), (5, 5))
 
     def test_progress_distinguishes_same_translation_from_untranslated_input(self):
         payload = {"config": self.config, "data": {"魔法": "魔法", "你好": "", "森": "森"}, "identical": ["魔法"]}

@@ -2,7 +2,7 @@ param(
     [string]$Python = "python",
     [string]$Output = (Join-Path $PSScriptRoot "..\dist"),
     [ValidatePattern('^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$')]
-    [string]$Version = "0.6.1"
+    [string]$Version = "0.7.0-preview.1"
 )
 
 # Run in a clean Windows x64 environment with requirements.txt and PyInstaller installed.
@@ -47,7 +47,7 @@ VSVersionInfo(
         } else {
             $options += @("--paths", "Translator++", "--collect-submodules", "uvicorn",
                           "--hidden-import", "api", "--hidden-import", "llm")
-            foreach ($asset in "index.html","app.js","model-profile.js","game-text.js","review.js","style.css","art.png") {
+            foreach ($asset in "index.html","app.js","model-profile.js","game-text.js","review.js","term-review.js","term-review.css","style.css","art.png") {
                 $source = (Resolve-Path -LiteralPath "web/$asset").Path
                 $options += @("--add-data", "$source;web")
             }

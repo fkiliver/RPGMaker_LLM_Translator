@@ -139,3 +139,68 @@ test('manual review rejects changed calls or code fences while leaving display t
   for (const bad of [target.replace('月','日'),target.replace('鍵','锁'),target.slice(0,-1)])
     assert.equal(review.unsafe(review.structure(source,bad)),true);
 });
+
+test('MTool line reuse is exact, reversible and respects identical and manual edits', () => {
+  const data={
+    '森へ行こう\r\n薬を2個！\n戻ろう':'去森林吧\r\n给我2瓶药！\n回去吧',
+    '薬を2個！\n明日は？':'给我2瓶药！\n明天呢？',
+    '森へ行こう':'','森へ行こう ':'','薬を2個！':null,'戻ろう':'已有译文','明日は？':'明日は？'
+  };
+  const copy={...data};
+  const plan=review.fragments(data,{},new Set(['明日は？']));
+  assert.deepEqual(plan,{
+    entries:[{source:'森へ行こう',before:'',after:'去森林吧',row:1,line:1,count:1},
+      {source:'薬を2個！',before:null,after:'给我2瓶药！',row:1,line:2,count:2}],
+    missing:1,blocked:0,conflict:0,deferred:[]
+  });
+  assert.deepEqual(data,copy);
+  assert.equal(review.apply(data,plan.entries),2);
+  data['森へ行こう']='去树林吧';
+  assert.equal(review.apply(data,plan.entries,true),1);
+  assert.deepEqual(data,{...copy,'森へ行こう':'去树林吧'});
+});
+test('no fragment reuse across conflicts, broken or hidden content, missing terms or numbers', () => {
+  const data={
+    'おはよう\n森だ':'早安\n森林', 'はい\nおはよう':'好\n早上好',
+    '花\n海':'鲜花和大海', '猫\n犬{0}':'小猫\n小狗',
+    '朝\n```\n秘密\n```':'早晨\n```\n秘密\n```',
+    '`空\n月だ\n夜`':'`天空\n月亮\n夜晚`',
+    '星乃\n傷薬3個':'星野\n伤药2个', '木\n太陽':'木です\n太阳',
+    '雨\n風':'下雨\n大风', '雨\n風{0}':'小雨\n风',
+    'おはよう':'','花':'','猫':'','秘密':'','月だ':'','星乃':'','傷薬3個':'','木':'','雨':''
+  };
+  const plan=review.fragments(data,{'星乃':['星奈','','lock']});
+  assert.deepEqual(plan,{entries:[],conflict:1,blocked:8,missing:0,deferred:[]});
+});
+test('defer only literal pending whole lines from unfinished dialogue, never mark them done', () => {
+  const data={'朝だ\r\n昼だ\n夜だ':'','朝だ':null,'昼だ':'昼だ','夜だ':'夜晚','朝だ ':'',
+    '猫だ\n犬だ':'猫だ\n犬だ','猫だ':'','```js\n秘密\n```':'','秘密':'','空\n雨だ':'天空\n下雨','雨だ':''};
+  const before={...data}, confirmed=new Set(['昼だ','猫だ\n犬だ']);
+  const plan=review.fragments(data,{},confirmed);
+  assert.deepEqual(plan.deferred,['朝だ']);
+  assert.deepEqual(plan.entries.map(e=>e.source),['雨だ']);
+  assert.deepEqual(data,before);
+  data['朝だ\r\n昼だ\n夜だ']='早晨\r\n正午\n夜晚';
+  assert.deepEqual(review.fragments(data,{},confirmed).entries.map(e=>e.source),['朝だ','雨だ']);
+});
+test('number warnings remain reviewable and never block a deliberate manual edit', () => {
+  const names=review.checker({'ミカ':['美嘉','','lock']});
+  assert.deepEqual(names('ミカ、音声("オリオ")を聞いて。','听到美嘉和音声("オリオ")后。').flags,['address']);
+  assert.deepEqual(names('「いい？」','"好吗？').flags,['quotes']);
+  const check=review.checker({});
+  const flags=check('価格は２５０円','价格为25日元').flags;
+  assert.deepEqual(flags,['number']);
+  assert.equal(review.unsafe(flags),false);
+  assert.deepEqual(check('価格は２５０円','价格为250日元').flags,[]);
+});
+
+test('a one-off address hint preserves the glossary, other locks and hidden arguments', () => {
+  const dict={'ミカ':['美嘉','主角','lock'],'森':['森林','','lock']};
+  const request=review.addressOverride('ﾐｶ、音声("ミカ")を聞いて。',dict);
+  assert.deepEqual(request,{name:'ミカ',dict:{'ミカ':['美嘉','主角'],'森':['森林','','lock']}});
+  assert.equal(dict['ミカ'][2],'lock');
+  assert.equal(review.addressOverride('ミカ、ミカを見て。',dict),null);
+  assert.equal(review.addressOverride('ミカ、森を見て。',{'ミカ':'美嘉'}),null);
+  assert.equal(review.addressOverride('ミカ、森を見て。\nこんにちは',dict),null);
+  assert.equal(review.addressOverride('ミカは森へ行った。',dict),null);
+});

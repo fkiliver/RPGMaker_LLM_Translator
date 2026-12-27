@@ -62,11 +62,21 @@ $('saveTerm').onclick = () => {
   } catch (error) { $('problem').textContent = error.message; }
 };
 $('readTerms').onclick = () => $('termFile').click();
-$('termFile').onchange = async event => {
+$('mergeTerms').onclick = () => $('mergeFile').click();
+$('termFile').onchange = $('mergeFile').onchange = async event => {
   const file = event.target.files[0];
   if (!file) return;
   try {
     const terms = readTerms(new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()));
+    if (event.target.id==='mergeFile') {
+      if (!$('dialog').open || panel!=='termsPanel') return;
+      $('problem').textContent='';
+      TermReview.openMerge(()=>readTerms($('terms').value),terms,(result,count)=>{
+        $('terms').value=JSON.stringify(result,null,2);
+        $('termResult').textContent='已合并 '+count+' 条。应用设置后生效。';
+      });
+      return;
+    }
     if ($('terms').value.trim() && !confirm('用新词表替换当前页面中的词条？')) return;
     $('terms').value = JSON.stringify(terms,null,2);
     $('problem').textContent = '';
@@ -76,6 +86,20 @@ $('termFile').onchange = async event => {
 $('writeTerms').onclick = () => {
   try { download('glossary.json',readTerms($('terms').value)); }
   catch (error) { $('problem').textContent = error.message; }
+};
+$('discoverTerms').onclick = async () => {
+  const current=()=>readTerms($('terms').value);
+  function* rows() {
+    for (const source of keys) yield {source,text:data[source]};
+  }
+  try {
+    if (!data || busy || partial) return;
+    $('problem').textContent='';
+    await TermReview.open(rows(),current,additions=>{
+      $('terms').value=JSON.stringify({...current(),...additions},null,2);
+      $('discoverNote').textContent='已加入 '+Object.keys(additions).length+' 条。应用设置后生效。';
+    },'当前文本');
+  } catch (error) { $('problem').textContent=error.message; }
 };
 
 function readSettings() {
@@ -169,6 +193,8 @@ function modal(name) {
   }
   resetLookup();
   $('terms').value = Object.keys(config.dict).length ? JSON.stringify(config.dict,null,2) : '';
+  $('discoverTerms').disabled=!data || busy || partial;
+  $('discoverNote').textContent=!data?'请先打开一份游戏文本':busy || partial?'请在任务结束后提取':'仅在本机查找候选';
   $('chinese').value = '';
   $('heading').textContent = {modelPanel:'模型设置',termsPanel:'术语表',trialPanel:'单句试译'}[panel];
   $('problem').textContent = '';
@@ -226,7 +252,7 @@ function recheck(key) {
 }
 
 function refreshChecks() {
-  inspect = Review.checker(config.dict);
+  inspect = Review.checker(config.dict,Number($('lineLimit').value));
   issues = new Map();
   counts = {todo:0,ready:0,skip:0,review:0};
   for (const key of keys) recheck(key);
@@ -249,8 +275,18 @@ for (const btn of quickFilters) btn.onclick = () => {
   filter.onchange();
 };
 
+$('lineLimit').onchange = () => {
+  const enabled=Number($('lineLimit').value)>0;
+  $('filter').querySelector('[value=width]').disabled=!enabled;
+  if (!enabled && $('filter').value==='width') $('filter').value='all';
+  show('widthNote',enabled);
+  page=0;
+  refreshChecks();
+  render();
+};
+
 function reasons(item) {
-  return item.flags.map(f => f === 'term'
+  return item.flags.map(f => f === 'width' ? item.width : f === 'term'
     ? (item.termOrder ? '锁定译名位置或数量不符' : Review.labels.term) + ' · ' + item.term.join(' → ')
     : Review.labels[f]);
 }
@@ -281,11 +317,13 @@ function layout() {
   show('quality', !!data && !busy);
   show('memoryNote', !!lastReuse && !bridgeView && !busy);
   show('reuse', !busy && !partial);
+  show('reuseLines', !busy && !partial);
   show('export', !busy);
   show('checkpoint', busy);
   show('saveProgress',!partial && !busy);
   $('checkpoint').disabled = !job;
   $('filter').disabled = busy;
+  $('lineLimit').disabled = busy;
   show('run', !busy);
   $('run').disabled = partial;
   show('stop', busy);
@@ -398,7 +436,9 @@ window.ondrop = e => {
 };
 $('demo').onclick = guard(() => load({
   '「おはよう、勇者さん！」':'「早上好，勇者！」','北の森に行ってみよう。':'','\\C[2]薬草\\C[0]を手に入れた！':'',
-  '星乃は空を見上げた。\n遠くに光が見える。':'','冒険を続けますか？':'','audio/bgm/森.ogg':''
+  '星乃は空を見上げた。\n遠くに光が見える。':'','冒険を続けますか？':'','audio/bgm/森.ogg':'',
+  'ミカ「星乃、見て！」\n橋の向こうだよ。':'美嘉「星乃，快看！」\n就在桥的另一边。','橋の向こうだよ。':'',
+  'ﾐｶ「急いで！」':'米卡「快点！」','星乃「今行くよ！」':'星乃「这就来！」'
 }, '示例故事.json'));
 function download(name, value) {
   const link = document.createElement('a');
@@ -430,7 +470,7 @@ $('report').onclick = () => {
 window.onbeforeunload = e => { if (dirty && !busy) { e.preventDefault(); e.returnValue = true; } };
 
 // A memory file is untrusted input. Only copy reviewed values into existing keys.
-let memory, memoryPage;
+let memory, memoryPage, lineScan;
 const memorySize = 6;
 $('reuse').onclick = () => $('memoryFile').click();
 $('memoryFile').onchange = guard(async event => {
@@ -440,24 +480,70 @@ $('memoryFile').onchange = guard(async event => {
   const previous = (await readMap(file)).data;
   if (busy || partial || destination !== data || document.querySelector('dialog[open]')) return;
   memory = Review.memory(data,previous,identical);
-  memory.selected = new Set(memory.entries);
-  memoryPage = 0;
+  $('reuseTitle').textContent = '复用旧译';
   $('memoryName').textContent = '旧译文件 · ' + file.name;
+  $('reuseDetails').textContent = '仅填入原文完全一致的待译项。已保留 ' + memory.conflict +
+    ' 条冲突的现译，跳过 ' + memory.skipped + ' 条路径或非日文。控制符、换行或输出异常的旧译不会写入。';
+  previewMemory('旧译','保留现译',memory.existing);
+});
+$('reuseLines').onclick = guard(async () => {
+  if (!data || busy || partial) return;
+  $('reuseTitle').textContent = '复用分行';
+  const limit=Number($('lineLimit').value);
+  if (keys.length<1024) memory=Review.fragments(data,config.dict,identical,limit);
+  else {
+    const scan=lineScan=Review.fragmentPlan(data,config.dict,identical,limit);
+    const dialog=$('memoryDialog');
+    for (const id of ['reuseStats','firstPass','memoryPager','memoryActions']) show(id,false);
+    $('candidates').replaceChildren();
+    $('reuseDetails').textContent='仅在本机比对。关闭窗口即可停止扫描。';
+    dialog.showModal();
+    let last=performance.now();
+    while (dialog.open && lineScan===scan) {
+      const step=scan.next();
+      if (step.done) { memory=step.value; break; }
+      if (performance.now()-last<20) continue;
+      $('memoryName').textContent='查找重复分行 · '+Math.floor(step.value*50/keys.length)+'%';
+      await new Promise(resolve=>setTimeout(resolve,0));
+      last=performance.now();
+    }
+    if (!dialog.open || lineScan!==scan) return;
+    lineScan=null;
+  }
+  $('memoryName').textContent = '从当前文件的多行对白中，找出另有单行记录的待译文本。';
+  $('reuseDetails').textContent = '仅列出整行相同、译法唯一且通过校对的候选。跨行脚本和控制符异常的段落已排除。请核对语序及语境后勾选。';
+  previewMemory('分行','译法冲突',memory.conflict);
+});
+function previewMemory(kind,label,count) {
+  memory.kind=kind;
+  memory.selected = new Set(kind==='旧译' ? memory.entries : []);
+  show('reuseStats',true);
+  show('memoryActions',memory.entries.length>0);
+  show('memoryPager',memory.entries.length>0);
+  show('firstPass',!!memory.deferred?.length);
+  if (memory.deferred?.length) {
+    const held=memory.deferred.length+memory.entries.length;
+    $('firstPassNote').textContent='有 '+memory.deferred.length+' 条单行也出现在未译整段中。'+
+      (memory.entries.length?'连同下方候选，本轮暂缓 '+held+' 条。':'本轮先跳过这些单行。')+
+      '其余待译项将使用当前模型。结束后可预览分行，未采用的仍是待译项。';
+    $('translateRest').textContent='开始翻译其余 '+(counts.todo-held)+' 条';
+    $('translateRest').classList.toggle('primary',!memory.entries.length);
+  }
+  memoryPage = 0;
   $('reuseStats').replaceChildren();
-  for (const [name,value] of [['可复用',memory.entries.length],['保留现译',memory.existing],
+  for (const [name,value] of [['可复用',memory.entries.length],[label,count],
     ['未匹配',memory.missing],['风险拦截',memory.blocked]]) {
     const cell = document.createElement('span'), b = document.createElement('b');
     b.textContent = value;
     cell.append(b,name);
     $('reuseStats').append(cell);
   }
-  $('reuseDetails').textContent = '仅填入原文完全一致的待译项。已保留 ' + memory.conflict +
-    ' 条冲突的现译，跳过 ' + memory.skipped + ' 条路径或非日文。控制符、换行或输出异常的旧译不会写入。';
   renderMemory();
-  $('memoryDialog').showModal();
-});
+  if (!$('memoryDialog').open) $('memoryDialog').showModal();
+}
 function selectedCount() {
-  $('confirmMemory').textContent = '应用 ' + memory.selected.size + ' 条旧译';
+  $('translateRest').disabled=!!memory.selected.size;
+  $('confirmMemory').textContent = '应用 ' + memory.selected.size + ' 条' + memory.kind;
   $('confirmMemory').disabled = !memory.selected.size;
   $('selectMemory').textContent = memory.selected.size === memory.entries.length ? '取消全选' : '全部选中';
   $('selectMemory').disabled = !memory.entries.length;
@@ -479,6 +565,11 @@ function renderMemory() {
     for (const text of [entry.source,entry.after]) {
       const cell = document.createElement('span');
       cell.textContent = text;
+      if (entry.row && text===entry.source) {
+        const origin=document.createElement('small');
+        origin.textContent='来源 · 第 '+entry.row+' 条，第 '+entry.line+' 行'+(entry.count>1?' · '+entry.count+' 处一致':'');
+        cell.append(origin);
+      }
       label.append(cell);
     }
     rows.append(label);
@@ -486,7 +577,7 @@ function renderMemory() {
   rows.scrollTop = 0;
   $('older').disabled = !memoryPage;
   $('newer').disabled = start + memorySize >= total;
-  $('reusePage').textContent = total ? (start+1) + ' – ' + Math.min(total,start+memorySize) + ' / ' + total : '没有可复用的旧译';
+  $('reusePage').textContent = total ? (start+1) + ' – ' + Math.min(total,start+memorySize) + ' / ' + total : '暂无可复用的'+memory.kind;
   selectedCount();
 }
 $('older').onclick = () => { memoryPage--; renderMemory(); };
@@ -496,12 +587,14 @@ $('selectMemory').onclick = () => {
   renderMemory();
 };
 $('closeMemory').onclick = () => $('memoryDialog').close();
-$('memoryDialog').onclose = () => { memory = null; $('candidates').replaceChildren(); };
+$('memoryDialog').onclose = () => {
+  if (!$('memoryDialog').open) { memory = lineScan = null; $('candidates').replaceChildren(); }
+};
 $('confirmMemory').onclick = () => {
   lastReuse = [...memory.selected];
   const changed = Review.apply(data,lastReuse);
   $('memoryDialog').close();
-  $('memorySummary').textContent = '已复用 ' + changed + ' 条旧译。再次复用或开始翻译前可以撤销。';
+  $('memorySummary').textContent = '已复用 ' + changed + ' 条' + memory.kind + '。再次复用或开始翻译前可以撤销。';
   dirty = true;
   $('filter').value = 'all';
   refreshChecks(); layout(); render();
@@ -570,7 +663,11 @@ async function chooseHistory(current,index) {
 let candidate;
 function compare(index) {
   const source = keys[index];
-  candidate = {source,pairs:[]};
+  const soft=issues.get(source)?.flags.includes('address') ? Review.addressOverride(source,config.dict) : null;
+  candidate = {source,pairs:[],soft};
+  $('addressHint').checked=$('addressHint').disabled=false;
+  show('addressOption',!!soft);
+  if (soft) $('addressNote').textContent='本句把「'+soft.name+'」改为普通提示，发送可见原名给模型。保留词表中的锁定。';
   $('compareHeading').textContent = '重译第 ' + (index+1) + ' 条';
   $('redoSource').textContent = source;
   $('redoBefore').textContent = data[source] || '待译';
@@ -616,7 +713,9 @@ $('requestRedo').onclick = async () => {
     const selected = current.pairs.map(item=>item.box.checked);
     const history = current.pairs.filter((item,i)=>selected[i]).map(item=>item.pair);
     for (const {box} of current.pairs) box.disabled = true;
-    const result = await api('test',{config,text:current.source,history});
+    const settings=current.soft && $('addressHint').checked ? {...config,dict:current.soft.dict} : config;
+    $('addressHint').disabled=true;
+    const result = await api('test',{config:settings,text:current.source,history});
     if (candidate !== current) return;
     current.sent = selected;
     current.redraw?.();
@@ -630,6 +729,7 @@ $('requestRedo').onclick = async () => {
   } finally {
     if (candidate === current) {
       $('requestRedo').disabled = $('redoAfter').readOnly = false;
+      $('addressHint').disabled=false;
       for (const {box} of current.pairs) box.disabled = false;
     }
   }
@@ -648,8 +748,9 @@ function displayProgress(state) {
   const status = {running:'翻译中',stopping:'正在等待已发送的请求完成',stopped:'已停止',done:'处理完成',error:'处理异常'};
   $('state').textContent = status[state.status];
   $('stats').textContent = state.completed + ' / ' + state.total + ' 条  ·  失败 ' + state.failures + ' 条';
+  if (state.deferred) $('stats').textContent+='  ·  暂缓 '+state.deferred+' 条分行';
   const progress = document.querySelector('progress');
-  progress.max = state.total;
+  progress.max = Math.max(state.total,1);
   progress.value = state.completed;
   $('errors').textContent = [state.detail,...(state.errors || []).map(e => '第 ' + e.line + ' 条 · ' + e.message)].filter(Boolean).join('\n');
 }
@@ -676,6 +777,10 @@ async function sync(state) {
       dirty = true;
       refreshChecks();
       layout(); render();
+      if (state.deferred && state.status==='done') {
+        if (!document.querySelector('dialog[open]') && !bridgeView) $('reuseLines').click();
+        else message('本轮暂缓 '+state.deferred+' 条。回到 MTool 后点击「复用分行」核对候选。',true);
+      }
       return;
     }
     timer = setTimeout(() => poll(id),650);
@@ -702,18 +807,25 @@ async function poll(id) {
     if (job?.id === id && busy) { message(''); await sync(state); }
   } catch (error) { retry(id,error); }
 }
-$('run').onclick = guard(async () => {
+$('run').onclick = guard(()=>startBatch([]));
+$('translateRest').onclick = guard(async () => {
+  if (busy || partial || !memory?.deferred?.length || memory.selected.size) return;
+  const deferred=memory.deferred.concat(memory.entries.map(e=>e.source));
+  $('memoryDialog').close();
+  await startBatch(deferred);
+});
+async function startBatch(deferred) {
   busy = true;
   job = null;
   $('filter').value = 'all';
   layout(); render();
   try {
-    const state = await api('jobs',{config,data,identical:[...identical]});
+    const state = await api('jobs',{config,data,identical:[...identical],deferred});
     lastReuse = null;
     await sync(state);
   }
   catch (error) { busy = false; layout(); render(); throw error; }
-});
+}
 $('stop').onclick = guard(async () => {
   $('stop').disabled = true;
   try {

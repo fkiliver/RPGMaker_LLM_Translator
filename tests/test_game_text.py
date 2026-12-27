@@ -23,6 +23,21 @@ def reply(value):
 
 
 class TextTests(unittest.TestCase):
+    def test_outer_quote_repair_respects_markup_and_does_not_guess_nested_lines(self):
+        for original, result, expected in [
+            ('「行こう」', '"走吧', '「走吧」'),
+            ('『本当？』', '“真的？”', '『真的？』'),
+            (' 「本当？」 ', ' "真的？" ', ' 「真的？」 '),
+            ('「本当？」', '真的？', '真的？'),
+            ('ミカ「本当？」', '美嘉“真的？”', '美嘉“真的？”'),
+            ('「彼が『猫』と」', '“他说『猫』”', '“他说『猫』”'),
+            ('「一\n二」', '“一\n二”', '“一\n二”'),
+            ('「猫」', '“他说“好”', '“他说“好”'),
+            ('「${fn("名前")}だよ」', '"控制符【1】哦"', '「${fn("名前")}哦」'),
+        ]:
+            with self.subTest(original=original):
+                self.assertEqual(Protection(original, Glossary()).restore(result), expected)
+
     def test_common_corpus(self):
         cases = json.loads(Path(__file__).with_name("game-syntax.json").read_text("utf-8"))
         for source, expected in cases:
@@ -36,6 +51,17 @@ class TextTests(unittest.TestCase):
             self.assertFalse(needs_translation(source),source)
         self.assertTrue(needs_translation('`月が綺麗だね、${person()}`'))
         self.assertNotIn("秘密",visible('森${f("秘密")}の鍵'))
+
+    def test_quoted_localized_call_is_hidden_but_not_ordinary_prose(self):
+        terms = Glossary.from_dict({"オリオ":["错误","","lock"]})
+        cmd = '音声?.再生?.("オリオ", f(`月${id}`))'
+        self.assertFalse(needs_translation(cmd))
+        plan = Protection("ミカ、" + cmd + "を聞いて。", terms)
+        self.assertEqual(plan.masked, "ミカ、控制符【1】を聞いて。")
+        self.assertEqual(plan.restore("美嘉，听控制符【1】。"), "美嘉，听" + cmd + "。")
+        with self.assertRaises(ValueError):
+            Protection('音声("オリオ"', terms)
+        self.assertTrue(needs_translation("装備(武器)"))
 
     def test_latin_pin_is_still_display_text_and_cannot_become_a_script(self):
         terms = Glossary.from_dict({"星乃": ["Hoshino", "角色", "lock"]})

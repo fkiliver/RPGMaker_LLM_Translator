@@ -19,7 +19,17 @@ _ATOM = re.compile(
 )
 _ESCAPE = re.compile(r"[\\\x1b¥￥](?:[A-Za-z_][A-Za-z_0-9]*|[{}\\$.|<>^!`])")
 _CALL = re.compile(r"\$?[A-Za-z_]\w*(?:\??\.[A-Za-z_$][\w$]*)*(?=(?:\?\.)?[\[(]|`)", re.ASCII)
-_MEMBER = re.compile(r"(?:\?\.|\.)[A-Za-z_$][A-Za-z0-9_$]*")
+_LOCAL = r"\u3041-\u3096\u30a1-\u30fa\u30fc\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f"
+_LOCAL_START = re.compile(f"[{_LOCAL}]")
+# Require quotes or a numeric call followed by a member, not a menu annotation
+# such as 装備(武器). Unquoted Japanese members must continue the chain.
+_INDEX_KEY = re.compile(r"""[ \t]*['"\x60]""")
+_LOCAL_CALL = re.compile(
+    rf"(?:[A-Za-z_$][A-Za-z0-9_$]*\??\.)*[{_LOCAL}][{_LOCAL}0-9_]{{0,31}}"
+    rf"(?:\??\.[{_LOCAL}A-Za-z_$][{_LOCAL}A-Za-z0-9_$]{{0,31}})*"
+    rf"""(?=(?:\?\.)?(?:[\[(][ \t]*['"\x60]|\([ \t]*[0-9]+[ \t]*\)\??\.[{_LOCAL}A-Za-z_$]))""")
+_MEMBER = re.compile(
+    rf"\??\.(?:[A-Za-z_$][A-Za-z0-9_$]*|[{_LOCAL}][{_LOCAL}0-9_]{{0,31}}(?=\??\.|[\[(]))")
 _TAG = re.compile(
     r"</?(?:b|i|s|u|br|color|size|font|style|link|sprite|mark|pos|alpha|align|material|voffset|space|nobr|"
     r"noparse|sub|sup|quad|indent|cspace|mspace|line-height|rotate|width|margin|gradient|ruby|rt)(?=[\s=>/])"
@@ -28,6 +38,8 @@ _SYMBOL = re.compile(r"[♡♥❤⭐💕💗💖💘💝💞💓♪♫♬★☆�
                      r"[\ufe0e\ufe0f]?")
 _PAIRS = {"(":")", "[":"]", "{":"}", "<":">"}
 _QUOTES = "'\"`"
+_DIALOGUE = {"「": "」", "『": "』"}
+_QUOTE_MARKS = re.compile('[「」『』“”"]')
 _CODE = re.compile(r"^\s*(?:[$a-z_][\w.$?]*\s*\(|(?:let|const|var|return|function)\b|\([^()]*\)\s*=>|[\w$]+\s*=>)", re.I | re.ASCII)
 
 
@@ -75,13 +87,24 @@ def balanced_end(text, start):
     return -1
 
 
+def _call_start(text, i):
+    c = text[i]
+    if c == "$":
+        return True
+    if i and text[i-1].isascii() and (text[i-1].isalnum() or text[i-1] in "_$."):
+        return False
+    if c.isascii():
+        return c.isalpha() or c == "_"
+    return _LOCAL_START.match(c) and (not i or not _LOCAL_START.match(text[i-1]))
+
+
 def _call_end(text, start, template_close):
     # A closing display backtick is not a tagged template argument.
-    m = _CALL.match(text, start)
+    m = _CALL.match(text, start) or _LOCAL_CALL.match(text, start)
     if not m or m.end() == template_close:
         return start
     i = m.end()
-    if text[i] == "[" and text[start] != "$" and not text.startswith(("['", '["', "[`"), i):
+    if text[i] == "[" and text[start] != "$" and not _INDEX_KEY.match(text, i + 1):
         return start  # Ordinary menu label such as HP[回復].
     while i < len(text):
         if i == template_close:
@@ -101,7 +124,7 @@ def _call_end(text, start, template_close):
 
 def tokens(text, reference=()):
     """Optional source signature disambiguates Latin-only translated display templates."""
-    i, n, template_close = 0, len(text), -1
+    i, n, template_close, call_end = 0, len(text), -1, -1
     index = 0
     while i < n:
         start, c, kind = i, text[i], "control"
@@ -157,9 +180,18 @@ def tokens(text, reference=()):
             i = m.end()
             if c in "控⟦":
                 kind = "literal"
-        elif (c == "$" or (c.isascii() and (c.isalpha() or c == "_") and
-              (i == 0 or not (text[i-1].isascii() and (text[i-1].isalnum() or text[i-1] in "_$."))))) and (
-                end := _call_end(text, i, template_close)) != i:
+        elif _call_start(text, i) and (end := _call_end(text, i, template_close)) != i:
+            # In two adjacent calls the conjunction is prose: get()と音声("星").
+            if i == call_end and end > i + 1 and c in "とや" and _LOCAL_START.match(text[i+1]):
+                start += 1
+            call_end = end
+            # Restored functions can abut translated prose, e.g. 听音声("星").
+            # Prefer only an exact original function after an unmarked CJK prefix.
+            if end > i and index < len(reference) and _LOCAL_START.match(reference[index]):
+                expected = reference[index]
+                at = end - len(expected)
+                if at > i and text.startswith(expected, at) and all(_LOCAL_START.match(ch) for ch in text[i:at]):
+                    start = at
             i = end
             kind = "literal"
         elif (m := _SYMBOL.match(text, i)):
@@ -190,6 +222,25 @@ def visible(text, transform=lambda s: s, *, reference=()):
 
 def signature(text):
     return [text[t.start:t.end] for t in tokens(text) if t.kind != "break"]
+
+
+def restore_quotes(source, target):
+    """Restore one outer dialogue pair on masked text. Leave nested and split dialogue alone."""
+    line = source.strip()
+    if not line or line[0] not in _DIALOGUE or line[-1] != _DIALOGUE[line[0]] or BREAK.search(line):
+        return target
+    value = target.strip()
+    if not value or BREAK.search(value) or _QUOTE_MARKS.search(line[1:-1]):
+        return target
+    left = value[0] in '「『“"'
+    right = value[-1] in '」』”"'
+    if not (left or right) or left and right and value[0] == line[0] and value[-1] == line[-1]:
+        return target
+    inner = value[int(left):len(value) - int(right)]
+    if not inner.strip() or _QUOTE_MARKS.search(inner):
+        return target
+    start = len(target) - len(target.lstrip())
+    return target[:start] + line[0] + inner + line[-1] + target[start+len(value):]
 
 
 def layout(text, reference=()):

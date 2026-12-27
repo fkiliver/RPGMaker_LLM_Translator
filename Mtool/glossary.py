@@ -5,9 +5,9 @@ import re
 import unicodedata
 
 if __package__:
-    from .game_text import tokens, JAPANESE, MARKER, layout, signature
+    from .game_text import tokens, JAPANESE, MARKER, layout, signature, restore_quotes
 else:
-    from game_text import tokens, JAPANESE, MARKER, layout, signature
+    from game_text import tokens, JAPANESE, MARKER, layout, signature, restore_quotes
 
 _VARIANT = re.compile(r"[\uff01-\uff5e]|[\uff66-\uff9d][\uff9e\uff9f]?|.[\u3099\u309a]|.", re.S)
 _INVALID = re.compile(r"[\x00\r\n]|</?think>", re.I)
@@ -155,6 +155,7 @@ class Protection:
         return MARKER.sub(lambda m: self.originals[m[0]], text)
 
     def restore(self, text):
+        text = restore_quotes(self.masked, text)
         if layout(self.masked) != layout(text) or MARKER.findall(text) != list(self.mapping):
             raise ValueError("控制符或行结构与原文不一致")
         restored = self.expand(text)

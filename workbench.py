@@ -35,6 +35,7 @@ BRIDGE_PORT = 1500
 ASSETS = {"index.html": "text/html", "app.js": "text/javascript", "review.js": "text/javascript",
           "model-profile.js": "text/javascript",
           "game-text.js": "text/javascript",
+          "term-review.js": "text/javascript", "term-review.css": "text/css",
           "style.css": "text/css", "art.png": "image/png"}
 
 
@@ -114,13 +115,15 @@ class Task(BaseModel):
     config: Options
     data: dict[str, str | None] = Field(min_length=1)
     identical: set[str] = Field(default_factory=set)
+    deferred: set[str] = Field(default_factory=set)
 
 
 class Job:
-    def __init__(self, data, identical=()):
+    def __init__(self, data, identical=(), deferred=()):
         self.id = uuid.uuid4().hex
         self.data = data
         self.identical = set(identical)
+        self.deferred = frozenset(deferred)
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.completed = self.failures = 0
@@ -130,7 +133,8 @@ class Job:
 
     def snapshot(self):
         with self.lock:
-            state = dict(id=self.id, status=self.status, total=len(self.data), completed=self.completed,
+            state = dict(id=self.id, status=self.status, total=len(self.data) - len(self.deferred),
+                         completed=self.completed, deferred=len(self.deferred),
                          failures=self.failures, recent=list(self.recent), errors=list(self.errors))
             if self.status == "error":
                 state["detail"] = "任务意外中断，可导出已有结果后重试"
@@ -168,7 +172,8 @@ class Job:
         # Never publish a partially written document. Include skipped rows when the runner exits.
         working = self.data.copy()
         try:
-            run_data(working, config, identical=self.identical, on_progress=self.progress, cancelled=self.stop.is_set,
+            run_data(working, config, identical=self.identical, deferred=self.deferred,
+                     on_progress=self.progress, cancelled=self.stop.is_set,
                      on_result=self.result, on_error=self.error)
         except Exception:
             with self.lock:
@@ -333,7 +338,7 @@ def trial(body: Trial):
     if not needs_translation(body.text):
         raise HTTPException(422, "请用日文台词试译")
     try:
-        return {"translation": translate_text(body.text, body.config.mtool(), body.history)}
+        return {"translation": translate_text(body.text, body.config.mtool(), body.history, selected_history=True)}
     except TranslationError as error:
         raise HTTPException(502, str(error)) from None
 
@@ -376,10 +381,15 @@ def start(body: Task):
     config = body.config.mtool()
     if any(body.data.get(source) != source for source in body.identical):
         raise HTTPException(422, "保留原文标记与文件内容不符，请重新检查进度文件")
+    for source in body.deferred:
+        target = body.data.get(source)
+        if (source not in body.data or source in body.identical or "\r" in source or "\n" in source or
+                target and target.strip() and target != source):
+            raise HTTPException(422, "暂缓分行与当前待译文本不一致，请重新选择。")
     with job_lock:
         if current and current.snapshot()["status"] in ("running", "stopping"):
             raise HTTPException(409, "已有任务正在运行，请等待或停止当前任务")
-        current = Job(body.data, body.identical)
+        current = Job(body.data, body.identical, body.deferred)
         state = current.snapshot()
         threading.Thread(target=current.run, args=(config,), daemon=True).start()
         return state
