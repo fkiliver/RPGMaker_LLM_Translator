@@ -9,7 +9,7 @@ python scripts/evaluate-assistant.py --json
 
 第一条命令列出得分和未通过的样例。第二条输出稳定的 UTF-8 JSON。比较相同 `version` 的 `metrics`，先看命中数 `hits` 和分母 `total`，再查比率 `rate` 和失败项 `misses`。分母为零时比率为 `null`。更换语料、标注或计分规则时递增脚本中的 `VERSION`。
 
-## 0.10.0-preview.1 复测
+## v0.10.0 复测
 
 复测沿用 v1 固定语料和相同标注。下表分开记录“找到了原词”和“译名也有充分依据”。
 
