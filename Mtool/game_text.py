@@ -12,8 +12,8 @@ RESOURCE = re.compile(
 BREAK = re.compile(r"\r\n?|\n")
 MARKER = re.compile(r"控制符【[0-9]+】")
 _ATOM = re.compile(
-    r"控制符【\d+】|⟦[SM]\d+⟧|\{\{[\w.:-]+\}\}|ZM[A-Z]Z"
-    r"|\{\w+(?:,-?\d+)?(?::[^{}\r\n]+)?\}"
+    r"控制符【\d+】|⟦[SM]\d+⟧|\{\{[\w.:-]+\}\}|ZM[A-Z]Z|\{\{|\}\}"
+    r"|\{\w+(?:[ ]*,[ ]*-?\d+)?[ ]*(?::[^{}\r\n]+)?\}"
     r"|%%|%(?:\d+\$)?[-+0]?\d*(?:\.\d+)?[sSdDifFuxX]|%\d+",
     re.ASCII,
 )
@@ -32,7 +32,7 @@ _MEMBER = re.compile(
     rf"\??\.(?:[A-Za-z_$][A-Za-z0-9_$]*|[{_LOCAL}][{_LOCAL}0-9_]{{0,31}}(?=\??\.|[\[(]))")
 _TAG = re.compile(
     r"</?(?:b|i|s|u|br|color|size|font|style|link|sprite|mark|pos|alpha|align|material|voffset|space|nobr|"
-    r"noparse|sub|sup|quad|indent|cspace|mspace|line-height|rotate|width|margin|gradient|ruby|rt)(?=[\s=>/])"
+    r"noparse|sub|sup|quad|indent|cspace|mspace|line-height|rotate|width|margin|gradient|ruby|rt|a|allcaps|uppercase|lowercase|smallcaps|strikethrough|font-weight|line-indent|margin-left|margin-right|page)(?=[\s=>/])"
     r"|<#[0-9a-f]{3,8}>", re.I | re.ASCII)
 _SYMBOL = re.compile(r"[♡♥❤⭐💕💗💖💘💝💞💓♪♫♬★☆✦✧◆◇※♂♀↑↓→←↔◎●○■□▶▼▲△▽]"
                      r"[\ufe0e\ufe0f]?")
@@ -176,7 +176,7 @@ def tokens(text, reference=()):
             i = balanced_end(text, i)
             if i > start and any(x in text[start:i] for x in ("`","${","\\","'","\"")):
                 kind = "literal"
-        elif c in "{%控⟦Z" and (m := _ATOM.match(text, i)):
+        elif c in "{}%控⟦Z" and (m := _ATOM.match(text, i)):
             i = m.end()
             if c in "控⟦":
                 kind = "literal"
@@ -208,10 +208,10 @@ def tokens(text, reference=()):
             index += 1
 
 
-def visible(text, transform=lambda s: s, *, reference=()):
+def visible(text, transform=lambda s: s, *, reference=(), spans=None):
     """Replace non-prose with a separator, retaining the original line boundaries."""
     output, prev = [], 0
-    for token in tokens(text, reference):
+    for token in tokens(text, reference) if spans is None else spans:
         output.append(transform(text[prev:token.start]))
         part = text[token.start:token.end]
         output.append(part if token.kind == "break" else " " + "".join(BREAK.findall(part)))
@@ -243,11 +243,11 @@ def restore_quotes(source, target):
     return target[:start] + line[0] + inner + line[-1] + target[start+len(value):]
 
 
-def layout(text, reference=()):
+def layout(text, reference=(), *, spans=None):
     # Scan the full record. A quote or template may span multiple physical lines.
     rows = [(bool(row.strip()), []) for row in BREAK.split(text)]
     index = 0
-    for token in tokens(text, reference):
+    for token in tokens(text, reference) if spans is None else spans:
         value = text[token.start:token.end]
         if token.kind != "break":
             rows[index][1].append(value)
@@ -255,13 +255,13 @@ def layout(text, reference=()):
     return tuple(rows)
 
 
-def needs_translation(text):
+def needs_translation(text, *, spans=None):
     # Broken expressions containing Japanese need an explicit row error instead of silent success.
     if not JAPANESE.search(text):
         return False
     if not BREAK.search(text) and RESOURCE.search(text.strip()):
         return False
-    plain = visible(text)
+    plain = visible(text, spans=spans)
     return any(JAPANESE.search(row) and not RESOURCE.search(src.strip())
                for row, src in zip(BREAK.split(plain), BREAK.split(text))) or any(
-                   t.kind == "broken" for t in tokens(text))
+                   t.kind == "broken" for t in (tokens(text) if spans is None else spans))

@@ -25,6 +25,16 @@ class TranslatorTests(unittest.TestCase):
         self.model.complete = Mock()
         self.addCleanup(llm._translate_checked.cache_clear)
 
+    def test_bound_retry_and_local_language_labels(self):
+        self.model.retries = 1
+        self.assertEqual(llm.translate(self.model, "日本語"), "日本語")
+        self.model.complete.assert_not_called()
+        self.model.complete.side_effect = ["总计超过22点", "总计控制符【1】"]
+        self.assertEqual(llm.translate(self.model, "合計22点以上"), "总计22点及以上")
+        self.model.complete.side_effect = ["总计至少17点", "总计超过控制符【1】"]
+        with self.assertRaisesRegex(llm.TranslationError, "数值条件"):
+            llm.translate(self.model, "合計17点以下")
+
     def test_placeholder_and_digit_restoration_across_lines(self):
         source = r"ねこ${dat[1]}1000$dat[1]\C[12]" + "\r\n" + r"いぬ\!控制符【99】"
         self.model.complete.return_value = (

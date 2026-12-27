@@ -2,10 +2,12 @@ __pycache__
 *.gguf
 *.log
 ManualTransFile.json
+!/docs/examples/星桥驿站/ManualTransFile.json
 TranslatedFile.json
 TransFile/
 TranslatedFile/
 .venv/
+.venv-studio/
 .env
 config.json
 *.mtool.bak

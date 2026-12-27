@@ -1,12 +1,20 @@
 # Translator++ 工作流
 
-在 Translator++ 中提取文本和回注译文，交给本地服务处理提示词、上文、术语和控制符。Windows x64 用户可直接使用 [v0.7.0 工作台](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.7.0/RPGMaker-Workbench-v0.7.0-win-x64.exe)，无需另装 Python。[图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/Translator--部署流程) 包含插件设置与回注步骤。
-
-**从旧版升级**　切换新版前先在工作台停止旧服务。更改词表、上文或模型后，重新启动 Translator++ 服务即可生效。请跳过旧版 `form.jsv` 的导入步骤。先备份工程，再用几行包含换行、特殊符号和共享路径的文本试译。
+在 Translator++ 提取文本和回注译文，用[游戏翻译助手 v0.9.0](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.9.0/SakuraStudio-v0.9.0-win-x64.zip)处理上文、术语和控制符。工作台内置连接服务，无需另开命令行。[图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/Translator--部署流程)包含插件设置和回注步骤。
 
 ## 启动服务
 
-**从工作台启动**　先在[本地工作台](../README.md#本地工作台)配置上游模型并试译。切换到 **Translator++**，点 **启动服务**，再点 **复制地址**。将复制的地址粘贴到插件的 Target URL。工作台使用 HTTP 上游。修改模型或术语后，请停止并重新启动服务。工作台只能停止自己启动的服务，退出工作台进程也会停止该服务。
+1. 关闭旧代理，备份 Translator++ 工程。新版无需导入旧版 `form.jsv`。
+2. 打开 **游戏翻译助手.exe → 模型接口**，配置上游模型，点 **测试翻译**。上游地址指向实际模型服务，请勿填入下方的本地地址。
+3. 如需使用工程词表，先打开对应游戏或翻译文件并调整 **术语表**、**翻译策略**。进入 **Translator++**，按需勾选 **使用当前工程的词表和上文设置**。
+4. 点 **启动服务 → 复制地址**，粘贴到插件的 Target URL。默认地址为 `http://127.0.0.1:1500/v1/chat/completions`。窗口保持打开即可。
+5. 先试译几行包含换行、特殊符号和共享路径的文本。改动模型或词表后，停止并重启服务以载入新设置。退出工作台时服务也会停止。
+
+![Translator++ 服务页](../docs/studio-bridge.png)
+
+本地服务会保护独立的语言名称和括号英文别名，检查数值条件和控制符。详见[专名与数值条件](../docs/game-setup.md#专名与数值条件)。
+
+### 仅在需要独立服务时使用
 
 **单独启动**　也可在安装好 Python 的环境里，从仓库根目录运行以下 PowerShell 命令。请勿在工作台已启动服务时重复占用端口 1500。
 
@@ -67,6 +75,7 @@ $reply.choices[0].message.content | ConvertFrom-Json
 - 后端将 `${dat[1]}`、`$dat[1]`、`\C[1]`、`%1` 等识别到的控制符替换为带分隔符的占位符，避免编号与紧随的数字合并。每行校验顺序、数量及空行布局，成功后恢复原控制符和换行格式。
 - `<SG説明:自由行動の説明です>` 这类 SG 标签仅翻译冒号后的值，保留标签名和外部文本。模板插值或函数参数里的 `>` 不会提前结束字段。SG 标签未闭合或互相嵌套时，服务会拒绝整批并提示行号。
 - `LLM_HISTORY_MODE=smart` 且历史条数大于 0 时，按原文顺序处理同一请求中的字段和对白。菜单和控制符不占用对白条数，场景标记会清空上文。不同请求之间不共享上文。示例见[锁定词表](../docs/examples/story-terms.json)。
+- `LLM_HISTORY_MODE=story` 还会按当前说话人或词条找回同场景较早的相关句。可从 `LLM_HISTORY=6`、`LLM_HISTORY_CHARS=1536` 开始。若插件每次只发送一条独立请求，则没有可回顾的前句。
 - 输入格式错误会返回 HTTP 422，上游异常或结构校验多次失败会返回 HTTP 502 和出错行号。该批次不会返回错位的部分结果。请缩小批次、检查控制符或提高输出上限后重试。独立运行 `api.py` 时还可查看同目录的 `log.log`。
 
 ## 独立运行的配置
@@ -84,10 +93,12 @@ $reply.choices[0].message.content | ConvertFrom-Json
 | `LLM_TIMEOUT` | `120` | HTTP 超时秒数 |
 | `LLM_WORKERS` | `2` | 所有请求共享的翻译线程数，至少 1 |
 | `LLM_HISTORY` | `3` | 本批已完成组中最多参考多少条原译文，0 关闭。批次间不共享上文 |
-| `LLM_HISTORY_MODE` | `all` | `smart` 开启历史后按顺序处理剧情，过滤短菜单，遇章节标记清空 |
+| `LLM_HISTORY_MODE` | `all` | `smart` 按剧情顺序处理并过滤短菜单，`story` 增加同角色和相关词条回顾（预览），两者均在章节标记处清空 |
 | `LLM_HISTORY_CHARS` | `1024` | 原译合计字符上限，保留完整句对 |
 | `LLM_DICT` | 脚本内的 `global_dicts` | JSON 词典，例 `{"七海":["七海","人名","lock"]}`，省略第三项则只提示译名，设为 `{}` 清空 |
 | `LLM_DICT_MODE` | `Partial` | `Partial` 按原文匹配，`Full` 全量传入 |
+| `LLM_TEMPERATURE` | 留空 | 可指定 0 到 2，留空使用模板值。Responses 省略采样参数 |
+| `LLM_TOP_P` | 留空 | 可指定 0 到 1。Sakura 14B 可用温度 0.1、Top P 0.3 |
 | `LLM_MAX_TOKENS` | `512` | 每次推理的最大输出 token 数 |
 | `LLM_RETRIES` | `2` | 行结构或控制符校验的额外重试次数，0 至 9 |
 | `LLM_GGUF` | 空 | 填写本地模型文件路径后改用进程内 GGUF 推理 |

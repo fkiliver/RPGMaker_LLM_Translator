@@ -39,9 +39,13 @@ class ResponsesTests(unittest.TestCase):
         cfg = main.build_config(dict(api_protocol="responses",model_type="sakura2",context_size=1,
                                      retries=1,max_tokens=300),use_env=False)
         post.return_value = Mock(status_code=200)
-        post.return_value.json.side_effect = [completed("剑"),completed(r"\C[1]剑")]
+        post.return_value.json.side_effect = [completed("剑"),completed("控制符【1】剑")]
         with patch("Mtool.translator.time.sleep"):
             self.assertEqual(translator.translate_text(r"\C[1]剣",cfg,[("朝だ","早上了")]),r"\C[1]剑")
+        prompts = [call.kwargs["json"]["input"][-1]["content"] for call in post.call_args_list]
+        self.assertIn(r"\C[1]剣", prompts[0])
+        self.assertIn("控制符【1】剣", prompts[1])
+        self.assertNotIn(r"\C[1]", prompts[1])
         for call in post.call_args_list:
             body = call.kwargs["json"]
             self.assertEqual(set(body),{"model","input","store","stream","max_output_tokens"})
