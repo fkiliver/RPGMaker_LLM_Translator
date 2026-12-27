@@ -11,7 +11,8 @@ $ErrorActionPreference = "Stop"
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 $UnityRoot = (Resolve-Path -LiteralPath $UnityRoot).Path
 $Output = [IO.Path]::GetFullPath($Output)
-$Python = (Get-Command $Python -CommandType Application).Source
+# PowerShell may find both the active interpreter and the Windows Store alias.
+$Python = (Get-Command -Name $Python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $name = -join ([char[]]@(0x6E38,0x620F,0x7FFB,0x8BD1,0x52A9,0x624B))
 $file = Join-Path $Output "$name.exe"
 if (Test-Path -LiteralPath $file) { throw "Select a new output directory." }
