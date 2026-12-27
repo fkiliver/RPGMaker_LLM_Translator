@@ -299,7 +299,7 @@ form.onsubmit = async event => {
         throw Error('还有未写入的词条，请先点「写入词表」或清空这几个输入框。');
       config = readSettings();
       showModel();
-      if (data && !busy) { refreshChecks(); render(); }
+      if (data && !busy) { refreshChecks(); render(); journal.mark([],true); }
       if (panel === 'modelPanel') switchPage(false);
       else $('dialog').close();
       message(busy || bridgeRunning ? '设置已更新，将在下次启动任务或服务时生效。' : '');
@@ -324,6 +324,99 @@ let speakers = Object.create(null), sourceId = null;
 let bridgeView = false, busy = false, dirty = false, bridgeRunning = false, partial = false;
 const pageSize = 30;
 let inspect, issues = new Map(), counts, lastReuse = null;
+let gameInfo, projectDefaults, jobFailures=0;
+const projectsUI = ProjectShelf.create({
+  family:'rpg',call:api,scan:()=>library.read(),
+  openProject:guard(async p=>{
+    if (busy) throw Error('当前任务仍在运行。请先停止或等待任务完成，再切换工程。');
+    goGamePage();
+    await pickGame(false,{project:p.id});
+  })
+});
+function goGamePage() {
+  if (!$('modelPage').hidden) switchPage(false);
+  bridgeView=false;
+  layout();
+}
+function localOptions() {
+  const {context_mode,context_size,context_chars}=config;
+  return {terms:config.dict,context_mode,context_size,context_chars,line_limit:Number($('lineLimit').value)};
+}
+function restoreOptions(options) {
+  if (!options?.terms) return;
+  config.dict=options.terms;
+  for (const key of ['context_mode','context_size','context_chars']) config[key]=options[key];
+  $('lineLimit').value=options.line_limit;
+  $('filter').querySelector('[value=width]').disabled=!options.line_limit;
+  show('widthNote',!!options.line_limit);
+  showModel();
+}
+const journal=ProjectShelf.autosave({
+  call:api,status:projectsUI.status,
+  collect(rows,options) {
+    const total=counts.todo+counts.ready;
+    return {changes:Array.from(rows,key=>[key,data[key],identical.has(key)]),total,done:counts.ready,
+      alerts:Math.min(total,counts.review),failures:Math.min(counts.todo,jobFailures),
+      options:options?localOptions():null};
+  },
+  saved(project,clean) {
+    if (gameInfo) gameInfo.project=project;
+    projectsUI.set(project);
+    if (clean) dirty=false;
+  }
+});
+function releaseProject() {
+  journal.bind(null);
+  projectsUI.set(null);
+  gameInfo=null;jobFailures=0;
+  if (projectDefaults) restoreOptions(projectDefaults);
+  projectDefaults=null;
+}
+function bindProject(info,doc,imported=false) {
+  if (!doc.binding) {
+    if (info.project_error) message(info.project_error);
+    return;
+  }
+  gameInfo=info;
+  projectDefaults=projectDefaults||localOptions();
+  const link=doc.binding;
+  jobFailures=link.project.slot===link.slot?link.project.failures:0;
+  journal.bind(link);
+  projectsUI.set(link.project);
+  restoreOptions(doc.options);
+  $('pcCommit').hidden=false;
+  $('pcEarlier').hidden=!doc.has_previous;
+  $('pcSources').hidden=info.manual.length+Number(!!info.files)<2;
+  refreshChecks();layout();render();
+  if (imported || !link.rev || link.project.slot!==link.slot)
+    journal.mark(imported?keys:[],true);
+  else projectsUI.status('已恢复工程进度 · 修改自动保存在本机');
+}
+$('pcCommit').onclick=guard(async()=>{
+  if (!busy && !partial) {
+    journal.mark([],true);
+    await journal.flush();
+  }
+});
+$('pcSources').onclick=guard(async()=>{
+  if (!gameInfo || busy) return;
+  await pickGame(false,{project:gameInfo.project.id},true);
+});
+$('pcEarlier').onclick=guard(async()=>{
+  const ref=journal.ref(),dest=data;
+  if (!ref || busy) return;
+  const previous=await api('projects/previous',ref);
+  if (ref.ticket===journal.ref()?.ticket) comparePrevious(dest,previous,'上版工程 · 相同原文');
+});
+async function settleProject() {
+  if (journal.pending()) await journal.flush();
+}
+function queueExport() {
+  if (!busy && !partial && journal.ref()) {
+    journal.mark([],false,true);
+    journal.flush().catch(()=>{});
+  }
+}
 const quickFilters = [...document.querySelectorAll('[data-filter]')];
 
 function recheck(key) {
@@ -370,6 +463,7 @@ $('lineLimit').onchange = () => {
   show('widthNote',enabled);
   page=0;
   refreshChecks();
+  journal.mark([],true);
   render();
 };
 
@@ -395,6 +489,8 @@ function badges(node,item) {
 function layout() {
   show('hero', !bridgeView && !data);
   show('project', !bridgeView && !!data);
+  show('projectBar',!bridgeView && !!projectsUI.active());
+  for (const id of ['pcEarlier','pcSources','pcCommit']) $(id).disabled=busy || partial;
   show('progress', !bridgeView && !!job);
   show('workspace', !bridgeView);
   show('instructions', bridgeView);
@@ -483,6 +579,7 @@ function render() {
       if (data[key] !== key) identical.delete(key);
       dirty = true;
       badges(flags,recheck(key));
+      journal.mark([key]);
       showChecks();
     };
     if (item) badges(flags,item);
@@ -506,6 +603,7 @@ $('filter').onchange = $('search').oninput = () => { page = 0; render(); };
 function load(map,name,confirmed=new Set(),breaks=new Set(),ticket='',metadata={}) {
   if (busy) throw Error('请先停止当前任务。');
   if (dirty && !confirm('当前修改还没有导出。确定要换文件吗？')) return;
+  releaseProject();
   filename = name;
   data = map;
   identical = confirmed;
@@ -536,6 +634,7 @@ async function readMap(file) {
 }
 const openFile = guard(async file => {
   if (!file) return;
+  await settleProject();
   const doc = await readMap(file);
   load(doc.data,file.name.replace(/\.progress\.json$/i,'.json'),doc.identical,doc.boundaries,'',doc);
 });
@@ -545,34 +644,42 @@ function nearbyFiles(files) {
   show('detectedMemory',files.length>0);
 }
 async function loadGame(info,index) {
+  await settleProject();
   const currentData=data;
   const doc = await api('game/load',{ticket:info.ticket,index});
   if (data!==currentData || busy || bridgeView || !$('modelPage').hidden) return;
-  if (doc.native && sourceId && doc.source_id===sourceId && keys.length===Object.keys(doc.data).length &&
+  if (!gameTicket && !gameInfo && doc.native && sourceId && doc.source_id===sourceId && keys.length===Object.keys(doc.data).length &&
       keys.every(key=>Object.hasOwn(doc.data,key))) {
+    const restoredSame=new Set(doc.identical);
+    const different=doc.binding?.rev && keys.some(k=>data[k]!==doc.data[k] || identical.has(k)!==restoredSame.has(k));
+    if (different && !confirm('本机工程已有不同的译文。要用刚才导入的进度替换该工程的当前版本吗？取消可保留原工程。')) return;
     gameTicket=info.ticket;
     nearbyFiles(info.manual);
     speakers=Object.assign(Object.create(null),doc.speakers);
     boundaries=new Set(doc.boundaries);
     show('gameScan',false); layout();
+    bindProject(info,doc,true);
     message('已核对游戏数据，保留当前进度。现在可以导出游戏补丁。',true);
     return;
   }
   if (doc.native && sourceId && !gameTicket &&
       !confirm('所选游戏数据与进度文件不一致，无法直接恢复补丁导出。重新提取会替换当前文本，之后可复用已有译文。继续吗？')) return;
-  if (load(doc.data,doc.name,new Set(),new Set(doc.boundaries),doc.native ? info.ticket : '',doc)) {
+  if (load(doc.data,doc.name,new Set(doc.identical),new Set(doc.boundaries),doc.native ? info.ticket : '',doc)) {
+    bindProject(info,doc);
     if (doc.native) nearbyFiles(info.manual);
     const note = doc.native ? ' · '+doc.occurrences+' 处文本，按原文去重，重复项共用译文。' : ' · 已保留原有译文。';
-    message(info.engine+' · '+keys.length+' 条'+note,true);
+    const extra=doc.binding?.rev?' 已恢复本机工程。':doc.has_previous?' 源文件有变化，旧版进度已保留。可预览复用上版译文。':'';
+    message(info.project_error || info.engine+' · '+keys.length+' 条'+note+extra,!info.project_error);
   }
 }
-async function pickGame(startup=false,entry={}) {
+async function pickGame(startup=false,entry={},chooseSource=false) {
   if (busy || picking) return;
   picking = true;
   const buttons = ['pickGame','swapGame','changeGame'];
   for (const id of buttons) $(id).disabled = true;
   const previous = data;
   try {
+    await settleProject();
     const info = await api('game/select',{startup,...entry});
     if (!info || previous!==data || busy || bridgeView || !$('modelPage').hidden) return;
     const sources = info.manual.map((path,index)=>({label:path,index,action:'导入译文'}));
@@ -596,8 +703,11 @@ async function pickGame(startup=false,entry={}) {
       list.append(row);
     }
     show('gameScan',true);
-    if (sources.length===1) {
-      try { await loadGame(info,sources[0].index); }
+    const last=info.project?.slot;
+    const resume=!chooseSource && (!sourceId || gameInfo || gameTicket) && last &&
+      sources.find(s=>s.index===null?last==='native':info.manual[s.index]===last);
+    if (sources.length===1 || resume) {
+      try { await loadGame(info,(resume || sources[0]).index); }
       finally { $('gameHint').textContent='已识别下列文本来源。'; }
     }
   } finally {
@@ -628,6 +738,7 @@ $('patch').onclick = guard(async()=>{
       body:JSON.stringify({ticket:gameTicket,data})});
     if (!response.ok) throw Error((await response.json()).detail || '无法生成游戏补丁');
     saveBlob(name,await response.blob());
+    queueExport();
     message('已生成补丁。保留原版，将 ZIP 中的 data 或 www 目录放入对应游戏副本。',true);
   } finally { $('patch').disabled=false; }
 });
@@ -638,6 +749,7 @@ window.ondragleave = e => { if (!e.relatedTarget) document.body.classList.remove
 window.ondrop = e => {
   e.preventDefault();
   document.body.classList.remove('drag');
+  if (document.body.classList.contains('catalogMode') && e.dataTransfer.files.length) $('mtool').click();
   if (!bridgeView && $('modelPage').hidden && !document.querySelector('dialog[open]')) openFile(e.dataTransfer.files[0]);
 };
 $('demo').onclick = guard(() => load({
@@ -659,6 +771,7 @@ function saveBlob(name, blob) {
 $('export').onclick = () => {
   if (counts.review && !confirm('仍有 ' + counts.review + ' 条需复核。要保留当前译文并导出吗？')) return;
   download(filename.replace(/\.json$/i,'') + '.translated.json',data);
+  queueExport();
   dirty = false;
 };
 $('saveProgress').onclick = $('checkpoint').onclick = guard(async () => {
@@ -678,7 +791,7 @@ $('report').onclick = () => {
   });
   download(filename.replace(/\.json$/i,'') + '.review.json',{file:filename,rows});
 };
-window.onbeforeunload = e => { if (dirty && !busy) { e.preventDefault(); e.returnValue = true; } };
+window.onbeforeunload = e => { if ((dirty || journal.pending()) && !busy) { e.preventDefault(); e.returnValue = true; } };
 
 // A memory file is untrusted input. Only copy reviewed values into existing keys.
 let memory, memoryPage, lineScan;
@@ -696,6 +809,7 @@ $('fixNames').onclick=guard(async()=>{
       throw Error('存在不安全的格式，请先逐条核对。');
     const changed=Review.apply(data,items);
     lastReuse=items;
+    journal.mark(items.map(item=>item.source));
     dirty=true; page=0;
     $('filter').value='all'; $('search').value='';
     $('memorySummary').textContent='已统一 '+changed+' 条说话人。再次批量操作前可以撤销。';
@@ -836,6 +950,7 @@ $('memoryDialog').onclose = () => {
 $('confirmMemory').onclick = () => {
   lastReuse = [...memory.selected];
   const changed = Review.apply(data,lastReuse);
+  journal.mark(lastReuse.map(item=>item.source));
   $('memoryDialog').close();
   $('memorySummary').textContent = '已复用 ' + changed + ' 条' + memory.kind + '。再次复用或开始翻译前可以撤销。';
   dirty = true;
@@ -844,6 +959,7 @@ $('confirmMemory').onclick = () => {
 };
 $('undoReuse').onclick = () => {
   const changed = Review.apply(data,lastReuse,true);
+  journal.mark(lastReuse.map(item=>item.source));
   lastReuse = null;
   dirty = true;
   refreshChecks(); layout(); render();
@@ -951,6 +1067,7 @@ $('keepSource').onclick = () => {
   }
   dirty = true;
   recheck(source); render();
+  journal.mark([source]);
   $('compareDialog').close();
 };
 $('requestRedo').onclick = async () => {
@@ -989,6 +1106,7 @@ $('acceptRedo').onclick = () => {
   else identical.delete(source);
   dirty = true;
   recheck(source); render();
+  journal.mark([source]);
   $('compareDialog').close();
 };
 
@@ -997,7 +1115,7 @@ function displayProgress(state) {
   $('state').textContent = status[state.status];
   $('stats').textContent = state.completed + ' / ' + state.total + ' 条  ·  失败 ' + state.failures + ' 条';
   if (state.deferred) $('stats').textContent+='  ·  暂缓 '+state.deferred+' 条分行';
-  const progress = document.querySelector('progress');
+  const progress = document.querySelector('#progress progress');
   progress.max = Math.max(state.total,1);
   progress.value = state.completed;
   $('errors').textContent = [state.detail,...(state.errors || []).map(e => '第 ' + e.line + ' 条 · ' + e.message)].filter(Boolean).join('\n');
@@ -1006,6 +1124,11 @@ function displayProgress(state) {
 async function sync(state) {
   clearTimeout(timer);
   job = state;
+  if (state.binding && journal.ref()?.ticket===state.binding.ticket) {
+    journal.revision(state.binding);
+    projectsUI.set(state.binding.project);
+    projectsUI.status(state.project_error || '批量翻译进度自动保存到本机',!!state.project_error);
+  }
   const id = state.id;
   if (!data) { data = Object.create(null); filename = '最近任务.json'; partial = true; }
   for (const {source,translation} of state.recent || []) {
@@ -1028,6 +1151,16 @@ async function sync(state) {
       dirty = true;
       refreshChecks();
       layout(); render();
+      if (state.binding && !state.project_error) {
+        jobFailures=state.failures;
+        if (journal.ref()?.ticket===state.binding.ticket) journal.mark([],true);
+        else {
+          // A page reload during the job has no native folder grant in the new document.
+          // Reopen through the project id only after the terminal checkpoint is durable.
+          dirty=false;
+          await pickGame(false,{project:state.binding.project.id});
+        }
+      } else if (state.project_error) message(state.project_error);
       if (state.deferred && state.status==='done') {
         if (!document.querySelector('dialog[open]') && !bridgeView) $('reuseLines').click();
         else message('本轮暂缓 '+state.deferred+' 条。回到 MTool 后点击「复用分行」核对候选。',true);
@@ -1066,12 +1199,16 @@ $('translateRest').onclick = guard(async () => {
   await startBatch(deferred);
 });
 async function startBatch(deferred) {
+  if (journal.ref()) {
+    journal.mark([],true);
+    await settleProject();
+  }
   busy = true;
   job = null;
   $('filter').value = 'all';
   layout(); render();
   try {
-    const state = await api('jobs',{config,data,identical:[...identical],deferred,boundaries:[...boundaries],
+    const state = await api('jobs',{config,binding:journal.ref(),data,identical:[...identical],deferred,boundaries:[...boundaries],
       speakers,source_id:sourceId});
     lastReuse = null;
     await sync(state);
@@ -1125,10 +1262,14 @@ guard(async () => {
     showModel();
   });
   const state = await api('jobs/current');
-  if (state && !data) { busy = true; await sync(state); }
+  if (state?.binding && !state.project_error && !['running','stopping'].includes(state.status) && !data)
+    await pickGame(false,{project:state.binding.project.id});
+  else if (state && !data) { busy = true; await sync(state); }
   else if (!data) await pickGame(true);
   if (location.hash==='#model' && !panel && !data && !busy && !bridgeView) {
     history.replaceState(null,'',location.pathname);
     modal('modelPanel');
+  } else if (!data && !panel && !busy && !bridgeView && $('gameScan').hidden && !$('notice').textContent) {
+    await projectsUI.open();
   }
 })();

@@ -235,7 +235,7 @@ class GameFolder:
             if index < 0 or index >= len(self.manual):
                 raise ValueError("译文文件不存在，请重新选择。")
             path = self.manual[index]
-            data, _ = self._read(path)
+            data, digest = self._read(path)
             if (
                 not isinstance(data, dict)
                 or not data
@@ -246,6 +246,7 @@ class GameFolder:
                 raise ValueError("请选择原文对应译文的 MTool JSON。")
             return {
                 "name": path.name,
+                "manual_id": digest.hex(),
                 "data": data,
                 "boundaries": [],
                 "occurrences": len(data),

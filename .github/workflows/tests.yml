@@ -32,7 +32,8 @@ jobs:
         run: |
           node --check web/app.js
           node --check web/library.js
+          node --check web/projects.js
           node --check web/term-review.js
-          node --test tests/review.test.js tests/model-profile.test.js tests/quality.test.js
+          node --test tests/review.test.js tests/model-profile.test.js tests/quality.test.js tests/projects.test.js
       - name: Run offline tests
         run: python -X utf8 -m unittest discover -s tests -v

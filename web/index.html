@@ -7,6 +7,8 @@
 <link rel="stylesheet" href="/term-review.css">
 <link rel="stylesheet" href="/library.css">
 <script src="/library.js" defer></script>
+<link rel="stylesheet" href="/projects.css">
+<script src="/projects.js" defer></script>
 <script src="/game-text.js" defer></script>
 <script src="/term-review.js" defer></script>
 <script src="/review.js" defer></script>
@@ -27,10 +29,11 @@
 </defs></svg>
 <header><div class="wrap row">
 <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#ac94ff" d="M0 4h4V0h15v4h4v15H10l-6 6v-6H0z"/><path fill="#70dfda" d="M12 10h16v4h4v12h-5v6l-6-6h-9z"/><path d="M16 15h3v4h-3zm8 0h3v4h-3z" fill="#171430"/></svg>RPGMaker <span>翻译工作台</span></div>
-<nav aria-label="工作流"><button id="mtool" aria-pressed="true">游戏翻译</button><button id="bridge" aria-pressed="false">Translator++</button><button id="settings" aria-pressed="false"><svg><use href="#tune"/></svg>模型接口</button></nav>
+<nav aria-label="工作流"><button id="mtool" aria-pressed="true">游戏翻译</button><button id="projectOpen" type="button">工程库</button><button id="bridge" aria-pressed="false">Translator++</button><button id="settings" aria-pressed="false"><svg><use href="#tune"/></svg>模型接口</button></nav>
 </div></header>
 <main class="wrap" id="workMain">
 <div id="notice" role="status" hidden></div>
+<section id="projectBar" aria-label="当前工程" hidden></section>
 <input type="file" id="file" accept=".json" hidden>
 <input type="file" id="memoryFile" accept=".json" hidden>
 <section class="banner" id="hero">

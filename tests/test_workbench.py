@@ -48,10 +48,12 @@ class WorkbenchAssetsTests(unittest.TestCase):
             read("/term-review.css", "text/css")
             read("/review.js", "text/javascript")
             read("/model-profile.js", "text/javascript")
+            read("/projects.js", "text/javascript")
+            read("/projects.css", "text/css")
             css = read("/style.css", "text/css")
             images = set(re.findall(r"""url\(\s*['"]?([^'")\s]+)['"]?\s*\)""", css.text))
             images = {urljoin("/style.css", src) for src in images if not src.startswith(("data:", "#"))}
-            self.assertTrue(images, "Missing local banner artwork")
+            self.assertTrue(images, "Missing local empty-state artwork")
             types = {".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp"}
             for src in images:
                 with self.subTest(image=src):

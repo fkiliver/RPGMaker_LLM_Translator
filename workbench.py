@@ -2,34 +2,35 @@
 
 import argparse
 import json
-from collections import deque, OrderedDict
-from contextlib import asynccontextmanager
 import multiprocessing
 import os
-from pathlib import Path
 import socket
 import sys
 import threading
 import time
-from typing import Annotated, Literal
-from urllib.parse import urlsplit
 import uuid
 import webbrowser
+from collections import OrderedDict, deque
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
+import httpx
+import uvicorn
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
-import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
-import uvicorn
 
-from Mtool.main import build_config, run_data
+from Mtool import project_text, projects
 from Mtool.context import Window
 from Mtool.game_folder import GameFolder
 from Mtool.game_picker import choose_game
+from Mtool.glossary import Glossary
 from Mtool.library import mixed_index, scan
 from Mtool.local_profile import LocalProfile
-from Mtool.glossary import Glossary
+from Mtool.main import build_config, run_data
 from Mtool.translator import TranslationError, needs_translation, translate_text
 
 ROOT = Path(__file__).resolve().parent
@@ -37,6 +38,7 @@ HOST = "127.0.0.1"
 PORT = 1510
 BRIDGE_PORT = 1500
 ASSETS = {"index.html": "text/html", "app.js": "text/javascript", "review.js": "text/javascript",
+          "projects.js": "text/javascript", "projects.css": "text/css",
           "model-profile.js": "text/javascript", "library.js": "text/javascript", "library.css": "text/css",
           "game-text.js": "text/javascript",
           "term-review.js": "text/javascript", "term-review.css": "text/css",
@@ -125,6 +127,7 @@ class ModelLookup(BaseModel):
 
 class Task(BaseModel):
     config: Options
+    binding: project_text.Revision | None = None
     data: dict[str, str | None] = Field(min_length=1)
     identical: set[str] = Field(default_factory=set)
     deferred: set[str] = Field(default_factory=set)
@@ -134,7 +137,8 @@ class Task(BaseModel):
 
 
 class Job:
-    def __init__(self, data, identical=(), deferred=(), boundaries=(), speakers=None, source_id=None):
+    def __init__(self, data, identical=(), deferred=(), boundaries=(), speakers=None, source_id=None, binding=None):
+        self.binding = binding
         self.id = uuid.uuid4().hex
         self.boundaries = frozenset(boundaries)
         self.speakers = speakers or {}
@@ -156,6 +160,10 @@ class Job:
                          failures=self.failures, recent=list(self.recent), errors=list(self.errors))
             if self.status == "error":
                 state["detail"] = "任务意外中断，可导出已有结果后重试"
+            if self.binding:
+                state["binding"] = self.binding.describe()
+                if self.binding.problem:
+                    state["project_error"] = self.binding.problem
             return state
 
     def cancel(self):
@@ -174,6 +182,8 @@ class Job:
             if source == translation:
                 self.identical.add(source)
             self.recent.append({"source": source, "translation": translation})
+        if self.binding:
+            self.binding.record(source, translation)
 
     def checkpoint(self, with_state=False):
         # Copy only the mapping. Values are immutable strings or None.
@@ -198,18 +208,20 @@ class Job:
         working = self.data.copy()
         if self.speakers:
             config = {**config, "speakers": self.speakers}
+        status = "error"
         try:
             run_data(working, config, identical=self.identical, deferred=self.deferred, boundaries=self.boundaries,
                      on_progress=self.progress, cancelled=self.stop.is_set,
                      on_result=self.result, on_error=self.error)
+            status = "stopped" if self.stop.is_set() else "done"
         except Exception:
+            status = "error"
+        finally:
+            if self.binding:
+                self.binding.finish(self.failures)
             with self.lock:
                 self.data = working
-                self.status = "error"
-        else:
-            with self.lock:
-                self.data = working
-                self.status = "stopped" if self.stop.is_set() else "done"
+                self.status = status
 
 
 def serve_bridge(listener, settings, glossary):
@@ -367,12 +379,14 @@ class PatchRequest(BaseModel):
 
 class PickRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    project: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
     startup: bool = False
     library: str | None = None
     index: int | None = Field(default=None, strict=True, ge=0)
 
 
 folders = OrderedDict()
+bindings = OrderedDict()
 folder_lock = threading.Lock()
 startup_game = None
 library = None
@@ -388,31 +402,50 @@ def select_library():
         found = scan(path, "rpg")
         with folder_lock:
             library = found
-        return found.describe()
+        try:
+            projects.remember(found)
+            return found.describe()
+        except ValueError as exc:
+            return dict(found.describe(), project_error=str(exc))
     except (ValueError, OSError) as exc:
-        raise HTTPException(422, str(exc) if isinstance(exc,ValueError) else "无法读取游戏库目录。") from None
+        raise HTTPException(
+            422, str(exc) if isinstance(exc, ValueError) else "无法读取游戏库目录。"
+        ) from None
 
 
 @app.post("/api/game/select")
 def select_game(body: PickRequest):
     # Only the native picker or an explicit command-line argument can grant access.
     try:
-        if body.library is not None or body.index is not None:
+        if body.project is not None:
+            if body.library is not None or body.index is not None or body.startup:
+                raise HTTPException(422, "请只选择一个工程。")
+            path = projects.resolve(body.project, "rpg")
+        elif body.library is not None or body.index is not None:
             with folder_lock:
                 if not library or body.startup:
                     raise HTTPException(409, "请重新扫描游戏库。")
-                path = library.resolve(body.library,body.index)
+                path = library.resolve(body.library, body.index)
         else:
             path = startup_game if body.startup else choose_game()
         if not path:
             return None
         folder = GameFolder(path)
+        project_error = None
+        try:
+            folder.project = projects.register(
+                folder.root, "rpg", folder.engine.replace("RPG Maker ", "")
+            )
+        except ValueError as exc:
+            folder.project, project_error = None, str(exc)
         ticket = uuid.uuid4().hex
         with folder_lock:
             folders[ticket] = folder
             while len(folders) > 8:
                 folders.popitem(last=False)
-        return dict(ticket=ticket, **folder.describe())
+        return dict(
+            ticket=ticket, project=folder.project, project_error=project_error, **folder.describe()
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     except OSError:
@@ -434,7 +467,53 @@ def game_action(body, action):
 
 @app.post("/api/game/load")
 def load_game(body: GameRequest):
-    return game_action(body, lambda folder: folder.load(body.index))
+    def load(folder):
+        doc = folder.load(body.index)
+        if getattr(folder, "project", None):
+            attachment = project_text.bind(folder, doc, body.index, body.ticket)
+            bindings[attachment.ticket] = attachment
+            while len(bindings) > 6:
+                bindings.popitem(last=False)
+        return doc
+
+    return game_action(body, load)
+
+
+def project_action(action):
+    try:
+        return action()
+    except projects.Conflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+def bound(ticket):
+    with folder_lock:
+        if ticket not in bindings:
+            raise HTTPException(409, "当前工程已过期。请先导出进度，再重新打开工程。")
+        bindings.move_to_end(ticket)
+        return bindings[ticket]
+
+
+@app.post("/api/projects/list")
+def list_projects():
+    return project_action(lambda: projects.catalog("rpg"))
+
+
+@app.post("/api/projects/edit")
+def edit_project(body: projects.ProjectEdit):
+    return project_action(lambda: projects.edit(body, "rpg"))
+
+
+@app.post("/api/projects/save")
+def save_project(body: project_text.Changes):
+    return project_action(lambda: bound(body.ticket).save(body))
+
+
+@app.post("/api/projects/previous")
+def project_previous(body: project_text.Revision):
+    return project_action(lambda: bound(body.ticket).previous())
 
 
 @app.post("/api/game/export")
@@ -528,8 +607,12 @@ def start(body: Task):
             raise HTTPException(422, "剧情分段信息与原文不匹配")
         if not body.speakers.keys() <= body.data.keys():
             raise HTTPException(422, "说话人信息与原文不匹配")
+        binding = None
+        if body.binding:
+            binding = bound(body.binding.ticket)
+            project_action(lambda: binding.begin(body.binding.rev, body.data))
         current = Job(body.data, body.identical, body.deferred, body.boundaries,
-                      body.speakers, body.source_id)
+                      body.speakers, body.source_id, binding)
         state = current.snapshot()
         threading.Thread(target=current.run, args=(config,), daemon=True).start()
         return state
@@ -607,10 +690,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="RPGMaker 翻译工作台")
     parser.add_argument("--no-browser", action="store_true", help="启动后不打开浏览器")
     parser.add_argument("--model-settings", action="store_true", help="直接打开模型接口页")
+    parser.add_argument("--project-host", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--game", type=Path, help="在启动时识别此游戏目录，不修改游戏")
     parser.add_argument("--scan-library", type=Path, help="仅输出游戏库中两种引擎的相对路径 JSON，然后退出")
     parser.add_argument("target",nargs="?",type=Path,help="也可把游戏目录或程序拖到工作台图标")
     args = parser.parse_args()
+    if args.project_host:
+        from Mtool.project_host import serve
+        serve()
+        parser.exit()
     if args.scan_library is not None:
         try:
             print(json.dumps(mixed_index(args.scan_library), ensure_ascii=True))

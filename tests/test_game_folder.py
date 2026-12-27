@@ -28,6 +28,9 @@ class FolderTests(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+        database = patch("Mtool.projects.location", return_value=self.root / "state/projects.sqlite3")
+        database.start()
+        self.addCleanup(database.stop)
         self.base = self.root / "www/data"
         self.map = self.base / "Map001.json"
         write(self.base / "System.json", {"gameTitle": "サンプル"})
@@ -253,6 +256,110 @@ class FolderTests(unittest.TestCase):
         write(self.map, {"events": []})
         self.assertNotEqual(GameFolder(self.root).load()["source_id"], doc["source_id"])
         self.assertRaises(ValueError, game.load)
+
+    def test_project_resume_and_source_change(self):
+        original = self.map.read_bytes()
+        with TestClient(workbench.app, base_url="http://127.0.0.1:1510") as client:
+
+            def ask(op, **data):
+                return client.post("/api/" + op, json=data)
+
+            with patch.object(workbench, "choose_game", return_value=self.root):
+                p = ask("game/library").json()["games"][0]["project"]
+            self.assertEqual(ask("game/select", project=p["id"], startup=True).status_code, 422)
+            self.assertEqual(ask("game/select", project=str(self.root)).status_code, 422)
+
+            def reopen():
+                ticket = ask("game/select", project=p["id"]).json()["ticket"]
+                return ask("game/load", ticket=ticket).json()
+
+            doc = reopen()
+            binding = doc["binding"]
+            opts = {
+                "terms": {"駅": "车站"},
+                "context_mode": "story",
+                "context_size": 6,
+                "context_chars": 1536,
+                "line_limit": 18,
+            }
+            update = {
+                "ticket": binding["ticket"],
+                "rev": 0,
+                "changes": [["はい", "是", False], ["美咲", "美咲", True]],
+                "done": 2,
+                "total": len(doc["data"]),
+                "alerts": 0,
+                "options": opts,
+            }
+            self.assertEqual(
+                ask("projects/save", **dict(update, options=dict(opts, api_key="forbidden"))).status_code,
+                422,
+            )
+            self.assertEqual(
+                ask("projects/save", **dict(update, changes=[["unknown", "bad", False]])).status_code, 422
+            )
+            saved = ask("projects/save", **update).json()
+            self.assertEqual(saved["rev"], 1)
+            self.assertEqual(ask("projects/save", **update).status_code, 409)
+            resumed = reopen()
+            self.assertEqual(resumed["data"]["はい"], "是")
+            self.assertIn("美咲", resumed["identical"])
+            self.assertEqual(resumed["options"], opts)
+            self.assertEqual(self.map.read_bytes(), original)
+            self.commands.append(cmd(401, "「新しい場面」"))
+            write(self.map, {"events": [None, {"pages": [{"list": self.commands}]}]})
+            newer = reopen()
+            self.assertTrue(newer["has_previous"])
+            self.assertFalse(newer["data"]["はい"])
+            earlier = ask("projects/previous", ticket=newer["binding"]["ticket"], rev=0).json()
+            self.assertEqual(earlier["はい"], "是")
+            self.assertNotIn("「新しい場面」", earlier)
+
+    def test_project_batch_persists_when_browser_closes(self):
+        from Mtool import project_text, projects
+
+        p = projects.register(self.root, "rpg", "MV")
+        raw = {"「橋へ行こう！」": "", "「待って！」": "", "「またね！」": ""}
+        doc = {"data": dict(raw)}
+        binding = project_text.Binding(p, "native", "sample", doc, "directory")
+        binding.save(
+            project_text.Changes(ticket=binding.ticket, rev=0, changes=[], done=0, total=3, alerts=0)
+        )
+        binding.begin(1, doc["data"])
+        job = workbench.Job(doc["data"], binding=binding)
+        with patch(
+            "Mtool.translator._request", side_effect=lambda lines, *args: ["「完成！」"] * len(lines)
+        ):
+            job.run(build_config({"batch_size": 1, "context_size": 0}, use_env=False))
+        self.assertEqual(job.snapshot()["status"], "done")
+        self.assertEqual(job.snapshot()["binding"]["project"]["done"], 3)
+        recovered = {"data": dict(raw)}
+        second = project_text.Binding(p, "native", "sample", recovered, "directory")
+        self.assertEqual(recovered["data"], job.checkpoint())
+        self.assertTrue(all(recovered["data"].values()))
+        self.assertGreaterEqual(second.rev, 3)
+        with self.assertRaises(projects.Conflict):
+            second.begin(1, recovered["data"])
+
+    def test_project_checkpoint_failure_is_non_destructive(self):
+        from Mtool import project_text, projects
+
+        p = projects.register(self.root, "rpg", "MV")
+        doc = {"data": {"はい": ""}}
+        binding = project_text.Binding(p, "native", "v1", doc, "directory")
+        binding.save(
+            project_text.Changes(ticket=binding.ticket, rev=0, changes=[], done=0, total=1, alerts=0)
+        )
+        binding.begin(1, doc["data"])
+        projects.save(*binding.key, 1, [("はい", "", "是", False)], done=1, total=1, alerts=0)
+        binding.record("はい", "好的")
+        self.assertTrue(binding.problem)
+        for _ in range(40):
+            binding.record("はい", "好的")
+        self.assertEqual(binding.queue, [])
+        binding.finish(0)
+        self.assertFalse(binding.running)
+        self.assertEqual(projects.read(*binding.key)["edits"][0][2], "是")
 
     def test_sampling(self):
         c = build_config({"temperature": 0, "top_p": 0.3}, use_env=False)
