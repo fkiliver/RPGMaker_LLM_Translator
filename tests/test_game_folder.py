@@ -310,6 +310,7 @@ class FolderTests(unittest.TestCase):
             write(self.map, {"events": [None, {"pages": [{"list": self.commands}]}]})
             newer = reopen()
             self.assertTrue(newer["has_previous"])
+            self.assertEqual(newer["options"], opts)
             self.assertFalse(newer["data"]["はい"])
             earlier = ask("projects/previous", ticket=newer["binding"]["ticket"], rev=0).json()
             self.assertEqual(earlier["はい"], "是")

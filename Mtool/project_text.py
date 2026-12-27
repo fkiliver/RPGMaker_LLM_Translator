@@ -55,13 +55,14 @@ class Binding:
             if checked and source == target:
                 same.append(source)
         self.project = project
-        self.options = saved["options"]
+        previous = projects.prior_version(*self.key)
+        self.options = previous["options"] if previous and not self.rev else saved["options"]
         self.total = self.done = self.alerts = 0
         self.running = False
         doc["binding"] = self.describe()
         doc["options"] = self.options
         doc["identical"] = same
-        doc["has_previous"] = projects.prior_version(*self.key)
+        doc["has_previous"] = previous is not None
 
     def describe(self):
         return {
