@@ -1,0 +1,4 @@
+-r ../Mtool/requirements.txt
+-r ../Translator++/requirements.txt
+pydantic>=2,<3
+PySide6-Essentials>=6.8,<7

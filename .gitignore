@@ -7,6 +7,7 @@ TranslatedFile.json
 TransFile/
 TranslatedFile/
 .venv/
+.venv-studio/
 .env
 config.json
 *.mtool.bak

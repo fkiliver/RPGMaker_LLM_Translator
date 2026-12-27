@@ -9,11 +9,13 @@ import requests
 if __package__:
     from . import responses_api
     from .game_text import BREAK, MARKER, RESOURCE, needs_translation, tokens, signature, restore_quotes
+    from .semantics import check_rules, RULE_HINT, RuleMismatch
     from .glossary import Glossary, Protection
     from .context import Window
 else:
     import responses_api
     from game_text import BREAK, MARKER, RESOURCE, needs_translation, tokens, signature, restore_quotes
+    from semantics import check_rules, RULE_HINT, RuleMismatch
     from glossary import Glossary, Protection
     from context import Window
 
@@ -28,6 +30,10 @@ class InvalidOutput(TranslationError):
 
 class ChangedControl(InvalidOutput):
     """A retry can shield raw control tokens while keeping the same response checks."""
+
+
+class ChangedRule(InvalidOutput):
+    """A threshold or another explicit numeric constraint changed."""
 
 
 _KANA = re.compile(r"[\uff66-\uff9f]+")
@@ -133,6 +139,10 @@ def _validate(original, translation):
         raise InvalidOutput("译文含新增的资源路径")
     if signature(original) != signature(text):
         raise ChangedControl("RPGMaker 控制符不匹配")
+    try:
+        check_rules(original, text)
+    except RuleMismatch as exc:
+        raise ChangedRule(str(exc)) from None
     leading = original[:len(original) - len(original.lstrip())]
     trailing = original[len(original.rstrip()):]
     return leading + text + trailing
@@ -141,6 +151,7 @@ def _validate(original, translation):
 def _request(lines, config, history, api_idx, cancelled, hints=()):
     url = config["endpoint"][api_idx]
     stronger = None
+    retry_hints = list(hints)
     data = make_request("\n".join(lines), config, history, hints)
     use_responses = config["api_protocol"] == "responses"
     if use_responses:
@@ -179,6 +190,8 @@ def _request(lines, config, history, api_idx, cancelled, hints=()):
                     masked = _validate(stronger.masked, result[0])
                     try:
                         result[0] = stronger.restore(masked)
+                    except RuleMismatch as exc:
+                        raise ChangedRule(str(exc)) from None
                     except ValueError as exc:
                         raise InvalidOutput(str(exc)) from None
                 return [_validate(src, dst) for src, dst in zip(lines, result)]
@@ -187,16 +200,28 @@ def _request(lines, config, history, api_idx, cancelled, hints=()):
         except InvalidOutput as exc:
             if len(lines) > 1:
                 raise  # Split malformed batches instead of guessing row correspondence.
-            error = exc
-            if (isinstance(exc, ChangedControl) and not stronger and attempt < config["retries"]
-                    and any(t.kind == "control" for t in tokens(lines[0]))):
-                stronger = Protection(lines[0], Glossary(), protect_all=True, keep_markers=True)
-                notes = {hint.partition("->")[0]: hint for hint in hints}
-                retry_hints = [notes.get(hint.partition("->")[0], hint)
-                               for hint in stronger.hints(stronger.masked)]
-                data = make_request(stronger.masked, config, history, retry_hints)
-                if use_responses:
-                    data = responses_api.request(data)
+            error = (ChangedRule("数值条件保护失败，请检查译文和占位符")
+                     if RULE_HINT in retry_hints and isinstance(exc, ChangedControl) else exc)
+            if isinstance(exc, (ChangedRule, ChangedControl)) and attempt < config["retries"]:
+                # Retry the original line. Reserved IDs (including user glossary locks)
+                # keep their outer meanings even after new spans have been masked.
+                shield = isinstance(exc, ChangedRule) or RULE_HINT in retry_hints
+                if shield or any(t.kind == "control" for t in tokens(lines[0])):
+                    stronger = Protection(lines[0], Glossary(), protect_all=True, keep_markers=True,
+                                          protect_rules=shield)
+                    notes = {hint.partition("->")[0]: hint for hint in hints}
+                    retry_hints = [notes.get(hint.partition("->")[0], hint)
+                                   for hint in stronger.hints(stronger.masked)]
+                    if shield:
+                        retry_hints.append(RULE_HINT)
+                    if not needs_translation(stronger.masked):
+                        try:
+                            return [_validate(lines[0], stronger.restore(stronger.masked))]
+                        except ValueError as invalid:
+                            raise InvalidOutput(str(invalid)) from None
+                    data = make_request(stronger.masked, config, history, retry_hints)
+                    if use_responses:
+                        data = responses_api.request(data)
             if not use_responses:
                 data["frequency_penalty"] = 0.8
         if attempt == config["retries"] or cancelled():

@@ -19,6 +19,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
 from Mtool import responses_api
 from Mtool.game_text import BREAK, needs_translation as contains_japanese, tokens, visible
 from Mtool.glossary import Glossary, Term, Protection
+from Mtool.semantics import RULE_ERROR, RULE_HINT, RuleMismatch
 
 
 class TranslationError(Exception):
@@ -85,23 +86,25 @@ def _content(response):
 
 
 class Backend:
-    def __init__(self, prompt):
+    def __init__(self, prompt, *, options=None):
+        # Native clients supply isolated settings and never mutate process environment.
+        setting = os.getenv if options is None else options.get
         if prompt not in ("galtransl", "sakura", "sakura2"):
             raise ValueError("LLM_PROMPT 应为 galtransl、sakura 或 sakura2")
         self.model_name = prompt
-        mode = os.getenv("LLM_DICT_MODE", "Partial").lower().strip()
+        mode = setting("LLM_DICT_MODE", "Partial").lower().strip()
         if mode not in ("full", "partial"):
             raise ValueError("LLM_DICT_MODE 应为 Partial 或 Full")
         self.full_dictionary = mode == "full"
-        self.max_tokens = int(os.getenv("LLM_MAX_TOKENS", "512"))
+        self.max_tokens = int(setting("LLM_MAX_TOKENS", "512"))
         self.sampling = {}
         for name, limit in (("temperature", 2), ("top_p", 1)):
-            value = os.getenv("LLM_" + name.upper())
+            value = setting("LLM_" + name.upper())
             if value:
                 if not 0 <= float(value) <= limit:
                     raise ValueError(f"{name} 应为 0 到 {limit} 之间的数值")
                 self.sampling[name] = float(value)
-        self.retries = int(os.getenv("LLM_RETRIES", "2"))
+        self.retries = int(setting("LLM_RETRIES", "2"))
         if self.max_tokens < 1 or not 0 <= self.retries <= 9:
             raise ValueError("LLM_MAX_TOKENS 必须为正数，LLM_RETRIES 应为 0 到 9")
 
@@ -112,8 +115,8 @@ class Backend:
 
 
 class HTTPBackend(Backend):
-    def __init__(self, prompt, endpoint, model, timeout, api_key, protocol="chat_completions"):
-        super().__init__(prompt)
+    def __init__(self, prompt, endpoint, model, timeout, api_key, protocol="chat_completions", *, options=None):
+        super().__init__(prompt, options=options)
         if protocol not in ("chat_completions", "responses"):
             raise ValueError("LLM_PROTOCOL 应为 chat_completions 或 responses")
         self.protocol = protocol
@@ -275,9 +278,10 @@ def _translate_checked(llm, text, history, terms, valid=None):
     # Terms are immutable values. Changing the dictionary or history invalidates a cached translation.
     glossary = Glossary(terms)
     counter = 1
+    protect_rules = False
     for _ in range(llm.retries + 1):
         try:
-            plan = Protection(text, glossary, protect_all=True, start=counter)
+            plan = Protection(text, glossary, protect_all=True, start=counter, protect_rules=protect_rules)
         except ValueError as error:
             raise TranslationError(str(error)) from None
         counter = plan.next
@@ -285,6 +289,8 @@ def _translate_checked(llm, text, history, terms, valid=None):
             result = plan.masked
         else:
             hints = plan.hints(plan.masked)
+            if protect_rules:
+                hints.append(RULE_HINT)
             hints.extend(term.line() for term in terms if not term.lock)
             result = llm.complete(llm.request(plan.masked, history, "\n".join(hints)))
         try:
@@ -295,8 +301,12 @@ def _translate_checked(llm, text, history, terms, valid=None):
             # The same words can be valid dialogue but corrupt an enclosing SG field.
             if valid is None or valid(restored):
                 return restored
+        except RuleMismatch:
+            protect_rules = True
         except ValueError:
             continue
+    if protect_rules:
+        raise TranslationError(RULE_ERROR)
     raise TranslationError(f"尝试 {llm.retries + 1} 次后，控制符或行结构仍与原文不一致")
 
 

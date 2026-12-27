@@ -29,6 +29,19 @@ def reply(text, reason="stop", status=200):
     return response
 
 
+class TestMtoolCLI(unittest.TestCase):
+    @patch("Mtool.main.main")
+    @patch("builtins.print")
+    def test_help_and_unknown_switches_do_not_run_translation(self, output, run):
+        for option in ("--help", "-h", "/?"):
+            self.assertEqual(main.cli(argv=[option]), 0)
+        self.assertEqual(main.cli(argv=["--unrecognized"]), 2)
+        run.assert_not_called()
+        run.return_value = 0
+        self.assertEqual(main.cli(argv=[]), 0)
+        run.assert_called_once_with(False)
+
+
 class TestMtoolRequests(unittest.TestCase):
     @patch("Mtool.translator.requests.Session.post")
     def test_rich_text_arguments_and_inserted_paths(self, post):

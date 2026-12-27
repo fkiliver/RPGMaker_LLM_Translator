@@ -208,10 +208,10 @@ def tokens(text, reference=()):
             index += 1
 
 
-def visible(text, transform=lambda s: s, *, reference=()):
+def visible(text, transform=lambda s: s, *, reference=(), spans=None):
     """Replace non-prose with a separator, retaining the original line boundaries."""
     output, prev = [], 0
-    for token in tokens(text, reference):
+    for token in tokens(text, reference) if spans is None else spans:
         output.append(transform(text[prev:token.start]))
         part = text[token.start:token.end]
         output.append(part if token.kind == "break" else " " + "".join(BREAK.findall(part)))
@@ -243,11 +243,11 @@ def restore_quotes(source, target):
     return target[:start] + line[0] + inner + line[-1] + target[start+len(value):]
 
 
-def layout(text, reference=()):
+def layout(text, reference=(), *, spans=None):
     # Scan the full record. A quote or template may span multiple physical lines.
     rows = [(bool(row.strip()), []) for row in BREAK.split(text)]
     index = 0
-    for token in tokens(text, reference):
+    for token in tokens(text, reference) if spans is None else spans:
         value = text[token.start:token.end]
         if token.kind != "break":
             rows[index][1].append(value)
@@ -255,13 +255,13 @@ def layout(text, reference=()):
     return tuple(rows)
 
 
-def needs_translation(text):
+def needs_translation(text, *, spans=None):
     # Broken expressions containing Japanese need an explicit row error instead of silent success.
     if not JAPANESE.search(text):
         return False
     if not BREAK.search(text) and RESOURCE.search(text.strip()):
         return False
-    plain = visible(text)
+    plain = visible(text, spans=spans)
     return any(JAPANESE.search(row) and not RESOURCE.search(src.strip())
                for row, src in zip(BREAK.split(plain), BREAK.split(text))) or any(
-                   t.kind == "broken" for t in tokens(text))
+                   t.kind == "broken" for t in (tokens(text) if spans is None else spans))

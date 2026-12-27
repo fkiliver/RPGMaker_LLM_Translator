@@ -291,7 +291,17 @@ def main(dev=False):
     return int(failed)
 
 
-def cli(dev=False):
+def cli(dev=False, argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    if args in (["-h"], ["--help"], ["/?"]):
+        print("用法  main.exe  或  python main.py")
+        print("从当前目录读取 config.json 的 task_list，处理 MTool JSON 或 CSV。")
+        print("首次运行生成默认配置。处理前请备份任务文件，译文将写回原文件。")
+        print("模型密钥可通过环境变量 LLM_API_KEY 提供。")
+        return 0
+    if args:
+        print("无法识别的参数。请使用 --help 查看用法。", file=sys.stderr)
+        return 2
     try:
         return main(dev)
     except (ValueError, OSError) as exc:

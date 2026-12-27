@@ -34,6 +34,48 @@ jobs:
           node --check web/library.js
           node --check web/projects.js
           node --check web/term-review.js
-          node --test tests/review.test.js tests/model-profile.test.js tests/quality.test.js tests/projects.test.js
+          node --test tests/review.test.js tests/model-profile.test.js tests/quality.test.js tests/projects.test.js tests/rules.test.js
       - name: Run offline tests
         run: python -X utf8 -m unittest discover -s tests -v
+
+  desktop:
+    name: Native Windows desktop
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: RPGMaker_LLM_Translator
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: fkiliver/SakuraTranslator
+          ref: e36f071661b8c80049b0ab647476a157dce1353e # v0.9.0 Unity core
+          path: SakuraTranslator
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: "RPGMaker_LLM_Translator/**/requirements.txt"
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Install native desktop dependencies
+        working-directory: RPGMaker_LLM_Translator
+        run: python -m pip install -r studio/requirements.txt "pyinstaller>=6.15,<7" tzdata
+      - name: Test the editor, projects and integration with the Unity core
+        working-directory: RPGMaker_LLM_Translator
+        run: python -X utf8 -m unittest discover -s studio_tests -v
+      - name: Compile Mono plugin
+        working-directory: SakuraTranslator
+        run: dotnet build SakuraTranslate.sln -c Release
+      - name: Compile IL2CPP plugin
+        working-directory: SakuraTranslator
+        run: dotnet build SakuraTranslate.sln -c IL2CPPRelease
+      - name: Build and verify the native executable and Translator++ bridge
+        working-directory: RPGMaker_LLM_Translator
+        run: ./scripts/build-studio.ps1 -Verify

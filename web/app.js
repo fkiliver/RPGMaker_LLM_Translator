@@ -840,7 +840,7 @@ function comparePrevious(destination,previous,name) {
   $('reuseTitle').textContent = '复用旧译';
   $('memoryName').textContent = '旧译文件 · ' + name;
   $('reuseDetails').textContent = '仅填入原文完全一致的待译项。已保留 ' + memory.conflict +
-    ' 条冲突的现译，跳过 ' + memory.skipped + ' 条路径或非日文。已拦截控制符、换行、锁定译名或输出异常的旧译。';
+    ' 条冲突的现译，跳过 ' + memory.skipped + ' 条路径或非日文。已拦截控制符、换行、专名、语言标签、数值条件或输出异常的旧译。';
   previewMemory('旧译','保留现译',memory.existing);
 }
 $('reuseLines').onclick = guard(async () => {

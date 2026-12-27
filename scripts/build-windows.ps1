@@ -2,7 +2,8 @@ param(
     [string]$Python = "python",
     [string]$Output = (Join-Path $PSScriptRoot "..\dist"),
     [ValidatePattern('^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$')]
-    [string]$Version = "0.8.0-preview.2"
+    [string]$Version = "0.9.0",
+    [switch]$CliOnly
 )
 
 # Run in a clean Windows x64 environment with requirements.txt and PyInstaller installed.
@@ -11,7 +12,7 @@ $Output = [IO.Path]::GetFullPath($Output)
 $work = Join-Path ([IO.Path]::GetTempPath()) ("RPGMaker-build-" + [guid]::NewGuid().ToString("N"))
 $workbench = "RPGMaker-Workbench-v$Version-win-x64"
 $numeric = ($Version.Split("-")[0] -replace "\.", ",") + ",0"
-$names = @($workbench, "main")
+$names = if ($CliOnly) { @("main") } else { @($workbench, "main") }
 foreach ($name in $names) {
     if (Test-Path -LiteralPath (Join-Path $Output "$name.exe")) {
         throw "Output already exists. Choose an empty output directory."

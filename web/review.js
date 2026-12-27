@@ -9,7 +9,7 @@ const Review = (() => {
   const labels = {
     control:'控制符变化', lines:'换行变化', path:'资源路径变化', invalid:'异常输出',
     kana:'残留假名', term:'术语未命中', number:'数字或百分比变化',
-    quotes:'对白引号变化', address:'句首称呼需核对', width:'超出参考行宽'
+    name:'专名或语言标签变化', meaning:'数值条件变化', quotes:'对白引号变化', address:'句首称呼需核对', width:'超出参考行宽'
   };
   const hard = new Set(['control','lines','path','invalid']);
   const ready = (s,t) => Boolean(t?.trim() && s !== t);
@@ -50,10 +50,13 @@ const Review = (() => {
       if (!complete) return {state, flags:left.broken && translate ? ['invalid'] : []};
       const right = identical ? left : syntax.scan(target,left);
       const flags = structure(source,target,left,right);
-      if (state !== 'skip' && kana.test(right.plain.split(breaks).filter(s => !resource.test(s.trim())).join('')))
+      if (state !== 'skip' && !(identical && syntax.languageSelector(left)) &&
+          kana.test(right.plain.split(breaks).filter(s => !resource.test(s.trim())).join('')))
         flags.push('kana');
       const term=state==='skip' ? null : syntax.missed(left,right,lookup);
       if (state !== 'skip' && !identical && syntax.numbersChanged(left,right)) flags.push('number');
+      if (!identical && syntax.nameChanged(left,right,lookup)) flags.push('name');
+      if (state !== 'skip' && !identical && syntax.meaningChanged(left,right)) flags.push('meaning');
       if (state !== 'skip' && !identical && syntax.quotesChanged(left,right)) flags.push('quotes');
       if (!term && state !== 'skip' && !identical && syntax.addressMoved(left,right,lookup)) flags.push('address');
       const item = {state,flags,term};
@@ -103,7 +106,8 @@ const Review = (() => {
       else {
         const after = restoreLines(s,old);
         const left=syntax.scan(s), right=syntax.scan(after,left);
-        if (unsafe(structure(s,after,left,right)) || syntax.missed(left,right,required)) blocked++;
+        if (unsafe(structure(s,after,left,right)) || syntax.missed(left,right,required) ||
+            syntax.nameChanged(left,right,lookup) || syntax.meaningChanged(left,right,true)) blocked++;
         else entries.push({source:s, before:t, after});
       }
     }
