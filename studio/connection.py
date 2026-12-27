@@ -18,6 +18,11 @@ TEMPLATES = {
 PROTOCOLS = {"chat_completions": "Chat Completions", "responses": "Responses"}
 
 
+def model_contains_key(model: str, *keys: str) -> bool:
+    """Match short local placeholders only when they occupy the entire model ID."""
+    return any(key and (key == model.strip() or len(key) >= 8 and key in model) for key in keys)
+
+
 def address(url, protocol):
     url = url.strip()
     target = "/v1/responses" if protocol == "responses" else "/v1/chat/completions"
@@ -53,11 +58,13 @@ class Connection:
     def api(self):
         return "Responses" if self.protocol == "responses" else "ChatCompletions"
 
-    def validate(self, listing=False):
+    def validate(self, listing=False, *, other_key=""):
         if self.profile not in TEMPLATES or self.protocol not in PROTOCOLS:
             raise ValueError("请检查接口协议与提示模板。")
         if not listing and not self.model.strip():
             raise ValueError("请在「模型接口」填写模型 ID，或从服务获取模型列表。")
+        if model_contains_key(self.model, self.key, other_key):
+            raise ValueError("模型 ID 中含有接口密钥，请检查输入。")
         if (
             len(self.model) > 512
             or re.search(r"[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]", self.model)
@@ -107,7 +114,7 @@ class Connection:
 
     def probe(self, listing=False):
         self.validate(listing)
-        return Probe(
+        result = Probe(
             endpoint=self.route,
             model=self.model,
             protocol=self.api,
@@ -118,6 +125,15 @@ class Connection:
             temperature=self.temperature,
             top_p=self.top_p,
         ).run(listing)
+        if listing and self.key:
+            result["models"] = [
+                name
+                for name in result["models"]
+                if isinstance(name, str) and not model_contains_key(name, self.key)
+            ]
+            if not result["models"]:
+                raise ValueError("服务未返回有效的模型 ID，请手动填写。")
+        return result
 
     def config(self, options, speakers):
         self.validate()
@@ -144,6 +160,7 @@ class Connection:
                 context_chars=options["context_chars"],
                 speakers=speakers,
                 dict=options["terms"],
+                story_notes=options.get("story_notes", {}),
                 use_dict=bool(options["terms"]),
             ),
             use_env=False,

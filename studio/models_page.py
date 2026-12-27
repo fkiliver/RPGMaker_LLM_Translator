@@ -38,6 +38,7 @@ class ModelsPage(Page):
         super().__init__(app, "模型接口", "当前设置同时用于 RPG 翻译和 Unity 接入预览")
         self.importer = self.add_button("导入预设", self.import_preset, "upload")
         more, menu = menu_button("更多")
+        action(menu, "设置助手分析模型…", lambda: app.guard(app.assistant.settings), "spark")
         action(menu, "填入 Sakura 14B 参数", lambda: app.guard(self.sakura_preset), "bolt")
         action(menu, "导出预设…", lambda: app.guard(self.export_preset), "download")
         action(menu, "重新载入本机默认值", lambda: app.guard(self.load_local), "refresh")

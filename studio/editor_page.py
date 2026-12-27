@@ -238,6 +238,11 @@ class EditorPage(Page):
             lambda: self.app.guard(lambda: self.app.export_doc("progress")),
             "save",
         )
+        action(self.extra_menu, "分析当前筛选结果…",
+               lambda: self.app.guard(lambda: self.app.assistant.open_task("terms", "visible")), "spark")
+        action(self.extra_menu, "向当前场景提问…",
+               lambda: self.app.guard(lambda: self.app.assistant.open_task(scope="scene", chat=True)), "search")
+        self.extra_menu.addSeparator()
         action(self.extra_menu, "导入旧译并复用…", lambda: self.app.guard(self.app.reuse), "upload")
         action(self.extra_menu, "按锁定词表统一说话人…", lambda: self.app.guard(self.app.speakers), "book")
         action(self.extra_menu, "还原此条原始译文", lambda: self.app.guard(self.reset_row), "undo")

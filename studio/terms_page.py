@@ -36,6 +36,7 @@ from .widgets import (
 class TermsPage(Page):
     def __init__(self, app):
         super().__init__(app, "术语表", "为当前工程统一人名、地名和特殊称呼")
+        self.assist = self.add_button("智能提取", lambda: app.assistant.open_task(), "spark", "soft")
         self.add_button("导入", self.import_terms, "upload")
         self.add_button("导出", self.export_terms, "download")
         self.add_button("新建术语", self.new_term, "add", "primary")

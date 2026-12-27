@@ -15,6 +15,8 @@ def message(error):
     # ValidationError may include raw input. Never echo request bodies or credentials.
     if isinstance(error, ValidationError):
         return "参数格式错误，请检查输入和数值范围。"
+    if isinstance(error, InterruptedError):
+        return "任务已停止。"
     if isinstance(error, PermissionError):
         return "访问被拒绝，请检查文件权限并关闭占用文件的程序。"
     if isinstance(error, FileNotFoundError):
@@ -30,6 +32,7 @@ class Events(QObject):
     ended = Signal(object, object)
     progress = Signal(int, int, int)
     results = Signal(object)
+    notice = Signal(str)
 
 
 class Job(QRunnable):

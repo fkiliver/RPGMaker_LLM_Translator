@@ -3,17 +3,19 @@
 import threading
 import time
 import uuid
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from . import projects
 from .glossary import Glossary
+from .story_notes import validate_notes
 
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     terms: dict[str, str | list[str]]
+    story_notes: Annotated[dict[str, str], BeforeValidator(validate_notes)] = Field(default_factory=dict)
     context_mode: Literal["all", "smart", "story"]
     context_size: int = Field(ge=0, le=1000)
     context_chars: int = Field(ge=16, le=32768)
@@ -57,6 +59,8 @@ class Binding:
         self.project = project
         previous = projects.prior_version(*self.key)
         self.options = previous["options"] if previous and not self.rev else saved["options"]
+        if "story_notes" in self.options:
+            self.options["story_notes"] = validate_notes(self.options["story_notes"])
         self.total = self.done = self.alerts = 0
         self.running = False
         doc["binding"] = self.describe()
@@ -90,8 +94,14 @@ class Binding:
     def save(self, body):
         with self.lock:
             self._check(body.rev)
+            # First save of a new source version inherits its own project's options.
+            options = self.options if not self.rev and self.options else None
             if body.options:
                 Glossary.from_dict(body.options.terms)
+                options = body.options.model_dump(exclude_unset=True)
+                # Older web clients omit the field. An explicit {} still clears it.
+                if "story_notes" not in options and "story_notes" in self.options:
+                    options["story_notes"] = self.options["story_notes"].copy()
             if body.total > len(self.original):
                 raise ValueError("工程条数与来源不一致。")
             rows = []
@@ -108,13 +118,13 @@ class Binding:
                 alerts=body.alerts,
                 failures=body.failures,
                 exported=body.exported,
-                options=body.options.model_dump() if body.options else None,
+                options=options,
             )
             self.rev = result["rev"]
             self.project = result["project"]
             self.total, self.done, self.alerts = body.total, body.done, body.alerts
-            if body.options:
-                self.options = body.options.model_dump()
+            if options is not None:
+                self.options = options
             return result
 
     def begin(self, version, data):

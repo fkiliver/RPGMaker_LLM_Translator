@@ -1,27 +1,47 @@
 """Engine-neutral editing, incremental quality counts and portable progress files."""
 
-from collections import Counter
-from dataclasses import dataclass
 import hashlib
 import json
 import re
+from collections import Counter
+from dataclasses import dataclass
+
+from desktop import translation_cache as cache
 
 from Mtool import projects
 from Mtool.game_folder import read_json
 from Mtool.game_text import needs_translation, tokens
 from Mtool.glossary import Glossary
 from Mtool.project_text import Settings
-from desktop import translation_cache as cache
 
 from .quality import align, audit
 
 FORMAT = "RPGMaker-Workbench/1"
 CACHE_FORMAT = "SakuraStudio-Cache/1"
-BASE = dict(context_mode="story", context_size=8, context_chars=2048, line_limit=0)
+BASE = {"context_mode": "story", "context_size": 8, "context_chars": 2048, "line_limit": 0}
 
 
 def json_bytes(doc):
     return json.dumps(doc, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
+
+
+def _failure_mark(src, original):
+    # Unity can reorder or replace cache entries without changing the draft key.
+    # Both inputs exclude NUL, leaving a distinct encoding for None and "".
+    return hashlib.sha256((src + "\0" + ("\0" if original is None else original)).encode()).digest()
+
+
+def _failed_sources(doc, data):
+    extra = doc.get("studio", {})
+    failed = extra.get("failed", []) if isinstance(extra, dict) else None
+    if (
+        not isinstance(failed, list)
+        or len(failed) > len(data)
+        or any(not isinstance(s, str) or s not in data for s in failed)
+        or len(set(failed)) != len(failed)
+    ):
+        raise ValueError("失败行标记与当前文本不一致。")
+    return failed
 
 
 def load_json(path):
@@ -52,7 +72,15 @@ def load_json(path):
                 checked.append(src)
         terms = doc.get("terms", {})
         Glossary.from_dict(terms)
-        return dict(unity=True, data=data, original=originals, identical=checked, options={"terms": terms})
+        options = {"terms": terms, "story_notes": doc.get("story_notes", {})}
+        return {
+            "unity": True,
+            "data": data,
+            "original": originals,
+            "identical": checked,
+            "options": options,
+            "failed": _failed_sources(doc, data),
+        }
     if doc.get("format") != FORMAT:
         if not all(v is None or isinstance(v, str) for v in doc.values()):
             raise ValueError("请打开 MTool 对照表。MV / MZ 的地图数据请通过游戏目录提取。")
@@ -92,9 +120,8 @@ def load_json(path):
     stamp = doc.get("source_id")
     if stamp is not None and (not isinstance(stamp, str) or not re.fullmatch("[0-9a-f]{64}", stamp)):
         raise ValueError("源文件标识无效。")
+    failed = _failed_sources(doc, data)
     extra = doc.get("studio", {})
-    if not isinstance(extra, dict):
-        raise ValueError("工作台进度元数据有误。")
     reviewed = extra.get("reviewed", [])
     if (
         not isinstance(reviewed, list)
@@ -106,14 +133,15 @@ def load_json(path):
     if options is not None:
         options = Settings.model_validate(options).model_dump()
         Glossary.from_dict(options["terms"])
-    return dict(
-        data=data,
-        identical=checked + reviewed,
-        boundaries=boundaries,
-        speakers=speakers,
-        source_id=stamp,
-        options=options,
-    )
+    return {
+        "data": data,
+        "identical": checked + reviewed,
+        "failed": failed,
+        "boundaries": boundaries,
+        "speakers": speakers,
+        "source_id": stamp,
+        "options": options,
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,8 +189,13 @@ class Document:
         self.position = None
         if key:
             self.position = projects.review_position(*key)
-            saved = projects.read(*key)
+            saved = projects.read(*key, include_failures=True)
             self.rev = saved["rev"]
+            marks = saved.get("failure_marks")
+            if marks:
+                self.failures = {
+                    s: "翻译失败" for s in self.keys if _failure_mark(s, self.original[s]) in marks
+                }
             for src, initial, value, ok in saved["edits"]:
                 if src not in self.original or self.original[src] != initial:
                     if unity:
@@ -176,6 +209,8 @@ class Document:
                 prior = projects.prior_version(*key)
                 self.has_previous = prior is not None
                 options = saved["options"] if self.rev else (prior or {}).get("options")
+        else:
+            self.failures = dict.fromkeys(source.get("failed", ()), "翻译失败")
         self.required = set(self.keys) if unity else set()
         self.apply_options({**BASE, "terms": {}, **(options or {})}, changed=False)
 
@@ -284,15 +319,16 @@ class Document:
         self._rate(src)
 
     def stats(self):
-        return dict(
-            done=self.counts["done"],
-            total=len(self.required),
-            alerts=min(len(self.required), self.counts["alerts"]),
-            modified=self.counts["modified"] if self.unity else 0,
-            failures=len(self.failures),
-        )
+        return {
+            "done": self.counts["done"],
+            "total": len(self.required),
+            "alerts": min(len(self.required), self.counts["alerts"]),
+            "modified": self.counts["modified"] if self.unity else 0,
+            "failures": len(self.failures),
+        }
 
-    def commit(self, *, exported=False, force=False):
+    def commit(self, *, exported=False, force=False, strategy_options=None, strategy_rev=None,
+               expected_strategy_rev=None):
         if not self.key or not (self.unsaved or force or exported):
             return None
         changes = [(s, self.original[s], self.data[s], s in self.checked) for s in self.dirty]
@@ -302,6 +338,10 @@ class Document:
             changes,
             exported=exported,
             options=None if self.unity else self.options,
+            strategy_options=strategy_options,
+            strategy_rev=strategy_rev,
+            expected_strategy_rev=expected_strategy_rev,
+            failure_marks=[_failure_mark(s, self.original[s]) for s in self.failures],
             **self.stats(),
         )
         self.rev = result["rev"]
@@ -330,16 +370,20 @@ class Document:
         return result
 
     def progress(self):
+        extra = {"failed": [s for s in self.keys if s in self.failures]} if self.failures else {}
         if self.unity:
-            return json_bytes(
-                {
-                    "format": CACHE_FORMAT,
-                    "terms": self.options["terms"],
-                    "rows": [[s, self.original[s], v, s in self.checked] for s, v in self.data.items()],
-                }
-            )
+            doc = {
+                "format": CACHE_FORMAT,
+                "terms": self.options["terms"],
+                "story_notes": self.options.get("story_notes", {}),
+                "rows": [[s, self.original[s], v, s in self.checked] for s, v in self.data.items()],
+            }
+            if extra:
+                doc["studio"] = extra
+            return json_bytes(doc)
         doc = {"format": FORMAT, "rows": [[s, v, v == s and s in self.checked] for s, v in self.data.items()]}
         doc["studio"] = {
+            **extra,
             "options": self.options,
             "reviewed": [s for s in self.keys if s in self.checked and self.data[s] != s],
         }

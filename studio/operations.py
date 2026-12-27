@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from Mtool import projects
 from Mtool.game_folder import plain
+from Mtool.story_notes import select_notes
 from Mtool.task_file import atomic_write
 from desktop import translation_cache as cache
 
@@ -37,6 +38,8 @@ class Operations:
         if not self.ws:
             return True
         doc = self.ws.document
+        if not self.assistant.can_leave():
+            return False
         if self.terms.edited and not self.terms.can_leave():
             return False
         if self.strategy.edited:
@@ -170,6 +173,19 @@ class Operations:
         self.adopt(Workspace("星桥驿站 · 示例文本", document=doc))
         self.toast("示例在内存中打开，不会登记到工程库")
 
+    def demo_assistant(self):
+        if self.busy:
+            raise ValueError("请等待当前任务完成。")
+        self.flush()
+        if not self.ask_save():
+            return
+        sample = Path(__file__).resolve().parents[1] / "docs/examples/assistant.json"
+        doc = Document(load_json(sample))
+        self.adopt(Workspace("星桥驿站 · 助手示例", document=doc))
+        self.go("assistant")
+        self.assistant.task.preset("terms" if self.assistant.mode.currentData() == "sakura" else "all")
+        self.toast("示例在内存中打开。可先在本地检查术语、数字和变量，再试用分析模型。")
+
     def adopt(self, workspace, *, direct=False):
         self.ws = workspace
         self.last_save_error = ""
@@ -177,6 +193,7 @@ class Operations:
         self.terms.bind_workspace(workspace)
         self.strategy.bind_workspace(workspace)
         self.editor.bind_workspace(workspace)
+        self.assistant.bind_workspace()
         if workspace.game:
             self.unity.bind_workspace(workspace)
         self.sync_cards(projects.catalog())
@@ -199,6 +216,7 @@ class Operations:
             ws.document = result
             ws.cache_note = ""
             self.editor.bind_workspace(ws)
+            self.assistant.bind_workspace()
             self.unity.show_cache()
             self.terms.find.setEnabled(True)
             self.go("editor")
@@ -450,9 +468,11 @@ class Operations:
 
         def read(job):
             cfg = {**doc.options, "terms": doc.glossary, "speakers": doc.speakers}
-            return history(doc, source, cfg).for_text(source)
+            pairs = history(doc, source, cfg).for_text(source)
+            notes = select_notes(source, doc.options.get("story_notes", {}))
+            return pairs, notes
 
-        self.run("读取剧情上文", read, self.inspect.history)
+        self.run("读取剧情上文", read, lambda data: self.inspect.history(*data))
 
     def replace_text(self):
         self.inspect.start_replace()

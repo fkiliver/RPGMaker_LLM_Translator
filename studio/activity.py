@@ -72,6 +72,10 @@ class InspectPage(Page):
         tools.addWidget(self.replace, 1)
         tools.addWidget(self.check)
         self.body.addWidget(self.tools)
+        self.notes = memo(kind="source", height=74)
+        self.notes.setReadOnly(True)
+        self.notes.hide()
+        self.body.addWidget(self.notes)
         self.find.textChanged.connect(self.invalidate)
         self.replace.textChanged.connect(self.invalidate)
         self.find.returnPressed.connect(lambda: self.app.guard(self.compute))
@@ -152,6 +156,8 @@ class InspectPage(Page):
         self.accept.setEnabled(False)
         self.model.reset([])
         self.detail.clear()
+        self.notes.clear()
+        self.notes.hide()
         self.line.setText("选中一行查看完整内容")
         self.bar.hide()
 
@@ -172,8 +178,11 @@ class InspectPage(Page):
         self.footer.setText("核对修改后一次应用。可在校对页撤销。")
         self.app.go("inspect")
 
-    def history(self, pairs):
+    def history(self, pairs, notes=None):
         self.begin("上文预览", "按当前策略和剧情分段选择历史，未向模型发送请求")
+        if notes:
+            self.notes.setPlainText("原文命中的剧情记忆\n" + "\n".join(f"{k}   ·   {v}" for k, v in notes.items()))
+            self.notes.show()
         self.accept.hide()
         self.table.setColumnHidden(3, True)
         self.model.reset([(src, dst, "") for src, dst in pairs])

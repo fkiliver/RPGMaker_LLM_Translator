@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QMainWindow, QMessageBox, QStackedWidget, QWidget
 
 from . import VERSION
 from .activity import ActivityPage, InspectPage
+from .assistant_page import AssistantPage
 from .bridge_page import BridgePage
 from .editor_page import EditorPage
 from .icons import icon
@@ -80,9 +81,11 @@ class Studio(QMainWindow, Operations):
         self.models = ModelsPage(self)
         self.plus = BridgePage(self)
         self.inspect = InspectPage(self)
+        self.assistant = AssistantPage(self)
         self.pages = dict(
             library=self.library,
             editor=self.editor,
+            assistant=self.assistant,
             unity=self.unity,
             terms=self.terms,
             policy=self.strategy,
@@ -103,6 +106,7 @@ class Studio(QMainWindow, Operations):
             ("Ctrl+4", lambda: self.go("policy")),
             ("Ctrl+5", lambda: self.go("model")),
             ("Ctrl+6", lambda: self.go("tasks")),
+            ("Ctrl+7", lambda: self.go("assistant")),
             ("Ctrl+F", lambda: self.stack.currentWidget().focus_search()),
             ("Ctrl+O", self.choose_file),
             ("Ctrl+Shift+O", self.choose_library),
@@ -143,6 +147,7 @@ class Studio(QMainWindow, Operations):
                 (
                     ("library", "工程库", "library", "Ctrl+1"),
                     ("editor", "翻译校对", "translate", "Ctrl+2"),
+                    ("assistant", "智能助手", "spark", "Ctrl+7"),
                     ("terms", "术语表", "book", "Ctrl+3"),
                     ("policy", "翻译策略", "tune", "Ctrl+4"),
                     ("unity", "游戏接入", "plug", ""),
@@ -197,6 +202,7 @@ class Studio(QMainWindow, Operations):
         bar.addWidget(self.connection_button)
         helper, tools = menu_button("", "help", "flat", "使用帮助和示例")
         action(tools, "打开内置示例", lambda: self.guard(self.demo), "book")
+        action(tools, "体验智能助手", lambda: self.guard(self.demo_assistant), "spark")
         action(tools, "快捷键与使用帮助", self.help_box, "help")
         bar.addWidget(helper)
         return frame
@@ -209,7 +215,7 @@ class Studio(QMainWindow, Operations):
             "RPG Maker    提取文本，翻译、校对后另存补丁。\n"
             "Unity    检查运行环境，确认安装后运行游戏，回来刷新缓存。\n\n"
             "Ctrl+O      打开 JSON 或 TXT\nCtrl+Shift+O      扫描游戏库\n"
-            "Ctrl+1 到 6      切换页面\nCtrl+F      查找\nCtrl+H      查找与替换\n"
+            "Ctrl+1 到 6      切换页面\nCtrl+7      智能助手 · 术语、剧情、校对和工程问答\nCtrl+F      查找\nCtrl+H      查找与替换\n"
             "Ctrl+S      保存当前编辑\nCtrl+Enter      确认并下一条\n"
             "F8      下一处问题\nAlt+↑ / ↓      上一条或下一条\nEsc      离开预览\n\n"
             "工程进度保存在本机，单独打开的文件请另存。",
@@ -270,7 +276,7 @@ class Studio(QMainWindow, Operations):
 
     def refresh_nav(self):
         for key, btn in self.nav.items():
-            enabled = bool(self.ws) or key in ("model", "tasks", "library", "plus")
+            enabled = bool(self.ws) or key in ("model", "tasks", "library", "plus", "assistant")
             if key == "unity":
                 enabled = bool(self.ws and self.ws.game)
                 btn.setVisible(enabled)
@@ -278,7 +284,9 @@ class Studio(QMainWindow, Operations):
                 enabled = False
             if key == "terms" and self.busy and self.busy != "批量翻译":
                 enabled = False
-            if key == "policy" and self.busy:
+            if self.busy and self.running and self.running[0].assistant and key != self.active:
+                enabled = False
+            if key in ("policy", "assistant") and self.busy:
                 enabled = False
             preview = "terms" if self.inspect.merge else "editor"
             active = self.active == key or key == preview and self.active == "inspect"
@@ -308,6 +316,11 @@ class Studio(QMainWindow, Operations):
             if self.ws and not self.busy:
                 self.save_changes()
             self.library.reload(self.ws.card["id"] if self.ws and self.ws.card else None)
+        if key == "assistant":
+            if self.active == "terms" and self.terms.edited and not self.terms.can_leave():
+                self.refresh_nav()
+                return
+            self.assistant.sync()
         if key == "unity":
             self.unity.sync()
         if key == "plus":
@@ -451,17 +464,20 @@ class Studio(QMainWindow, Operations):
         self.inspect.setDisabled(active)
         self.unity.setDisabled(active)
         self.editor.set_busy(active)
+        self.assistant.setDisabled(active)
         self.terms.setDisabled(active and not cancellable)
         self.terms.save.setDisabled(active)
         self.terms.delete.setEnabled(bool(self.terms.selected) and not active)
         self.terms.find.setEnabled(bool(self.ws and self.ws.document) and not active)
         self.refresh_nav()
 
-    def run(self, label, fn, done, *, can_stop=False, on_error=None):
+    def run(self, label, fn, done, *, can_stop=False, on_error=None, assistant=False):
         if self.busy:
             raise ValueError("请等待当前任务完成。")
         self.busy = label
         job = Job(fn)
+        job.assistant = assistant
+        job.events.notice.connect(self.assistant.progress, Qt.QueuedConnection)
         self.running = job, done, on_error, can_stop, time.monotonic()
         job.events.ended.connect(self.end_job, Qt.QueuedConnection)
         job.events.results.connect(self.on_results, Qt.QueuedConnection)
@@ -477,7 +493,8 @@ class Studio(QMainWindow, Operations):
             self.running[0].stop.set()
             self.stop.setEnabled(False)
             self.stop.setText("停止中")
-            self.toast("等待已发送的请求结束，已完成的译文会保留")
+            self.toast("正在停止助手，已完成的步骤会保留" if self.running[0].assistant
+                       else "等待已发送的请求结束，已完成的译文会保留")
 
     @Slot(int, int, int)
     def progress(self, done, total, failures):
@@ -499,6 +516,7 @@ class Studio(QMainWindow, Operations):
     @Slot(object, object)
     def end_job(self, result, error):
         job, done, on_error, was_batch, start = self.running
+        was_batch = was_batch and not job.assistant
         elapsed = time.monotonic() - start
         name = self.busy
         self.busy = self.running = None
@@ -513,6 +531,11 @@ class Studio(QMainWindow, Operations):
             return
         detail = f"完成，用时 {elapsed:.1f} 秒"
         state = "成功"
+        if job.assistant and isinstance(result, dict) and "status" in result:
+            state = {"failed": "失败", "paused": "已暂停"}.get(result["status"], "成功")
+            detail = result.get("error") or (
+                f'{result["done"]}/{result["total"]} 步，{len(result["proposals"])} 条建议，用时 {elapsed:.1f} 秒'
+            )
         if was_batch:
             failed, stopped = result
             state = "已停止" if stopped else "提醒" if failed else "成功"
@@ -537,7 +560,7 @@ class Studio(QMainWindow, Operations):
         if self.busy:
             event.ignore()
             if self.running[3] and self.confirm(
-                "翻译仍在运行", "停止发送新请求并保存现有结果？任务停止后可关闭窗口。", "停止翻译"
+                "任务仍在运行", "停止发送新请求并保存现有结果？任务停止后可关闭窗口。", "停止任务"
             ):
                 self.cancel()
             else:
@@ -561,5 +584,8 @@ class Studio(QMainWindow, Operations):
             self.report(message(err))
             event.ignore()
             return
+        self.assistant.timer.stop()
+        self.autosave.stop()
+        self.library.timer.stop()
         self.pool.waitForDone()
         event.accept()

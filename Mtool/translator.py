@@ -12,12 +12,14 @@ if __package__:
     from .semantics import check_rules, RULE_HINT, RuleMismatch
     from .glossary import Glossary, Protection
     from .context import Window
+    from .story_notes import format_notes, select_notes, visible_story_text
 else:
     import responses_api
     from game_text import BREAK, MARKER, RESOURCE, needs_translation, tokens, signature, restore_quotes
     from semantics import check_rules, RULE_HINT, RuleMismatch
     from glossary import Glossary, Protection
     from context import Window
+    from story_notes import format_notes, select_notes, visible_story_text
 
 
 class TranslationError(RuntimeError):
@@ -63,9 +65,12 @@ def _model_text(text):
     return "".join(parts) + convert(text[start:])
 
 
-def make_request(text, config, history=(), hints=()):
+def make_request(text, config, history=(), hints=(), *, source=None):
     terms = config["terms"].prompt(text, config["dict_mode"].lower() == "full")
-    glossary = "\n".join(filter(None, [*hints, terms]))
+    # Source is used only for local matching. The model still receives masked text.
+    notes = config.get("story_notes")
+    reference = format_notes(select_notes(text if source is None else source, notes)) if notes else ""
+    glossary = "\n".join(filter(None, [*hints, terms, reference]))
     family = config["model_type"]
     version = str(config["model_version"]).lower().removeprefix("v")
     messages = []
@@ -98,6 +103,8 @@ def make_request(text, config, history=(), hints=()):
         user = _SIMPLE_PROMPT
         if glossary and version != "0.8":
             user = "根据以下术语表（可以为空）：\n" + glossary + "\n将下面的日文文本根据对应关系和备注翻译成中文："
+        elif reference:
+            user = reference + "\n" + user
     messages.append({"role": "user", "content": user + _model_text(text)})
     if config.get("temperature") is not None:
         temperature = config["temperature"]
@@ -148,11 +155,11 @@ def _validate(original, translation):
     return leading + text + trailing
 
 
-def _request(lines, config, history, api_idx, cancelled, hints=()):
+def _request(lines, config, history, api_idx, cancelled, hints=(), source=None):
     url = config["endpoint"][api_idx]
     stronger = None
     retry_hints = list(hints)
-    data = make_request("\n".join(lines), config, history, hints)
+    data = make_request("\n".join(lines), config, history, hints, source=source)
     use_responses = config["api_protocol"] == "responses"
     if use_responses:
         data = responses_api.request(data)
@@ -219,7 +226,7 @@ def _request(lines, config, history, api_idx, cancelled, hints=()):
                             return [_validate(lines[0], stronger.restore(stronger.masked))]
                         except ValueError as invalid:
                             raise InvalidOutput(str(invalid)) from None
-                    data = make_request(stronger.masked, config, history, retry_hints)
+                    data = make_request(stronger.masked, config, history, retry_hints, source=source)
                     if use_responses:
                         data = responses_api.request(data)
             if not use_responses:
@@ -240,6 +247,13 @@ def _translate_record(text, config, context, api_idx, cancelled):
         protection = Protection(text, config["terms"])
         # Keep empty lines: smart mode treats them as explicit breaks between scenes.
         parts = _SEPARATORS.split(protection.masked)
+        # Project the complete record first: a custom attribute or script can
+        # start on one display row and close on another. Hide ambiguous rows.
+        note_rows = None
+        if config.get("story_notes"):
+            note_rows = visible_story_text(text).split("\n") if len(parts) > 1 else [text]
+            if len(note_rows) != (len(parts) + 1) // 2:
+                note_rows = [""] * ((len(parts) + 1) // 2)
         # An opening and closing display backtick may be in different requests.
         # Remove just those delimiters from the history view, never from the actual result.
         ticks = ({key for key, value in protection.mapping.items() if value == "`"}
@@ -257,7 +271,8 @@ def _translate_record(text, config, context, api_idx, cancelled):
                 continue  # A delimiter alone is not a blank scene break.
             if needs_translation(line):
                 parts[i] = _request([line], config, context.for_text(source), api_idx,
-                                    cancelled, protection.hints(line))[0]
+                                    cancelled, protection.hints(line),
+                                    note_rows[i // 2] if note_rows is not None else None)[0]
             if context.size and i + 1 < len(parts):
                 # A line containing only pinned names can still be a completed turn.
                 context.add(source, protection.expand(history_line(parts[i])))
@@ -279,8 +294,9 @@ def translate_batch(lines, config, history, api_idx, cancelled):
                 plans.append(plan)
                 start = plan.next
                 hints.extend(plan.hints(plan.masked))
-            previous = context.for_text("\n".join(lines)) if context.size else ()
-            translated = _request([p.masked for p in plans], config, previous, api_idx, cancelled, hints)
+            source = "\n".join(lines) if context.size or config.get("story_notes") else None
+            previous = context.for_text(source) if context.size else ()
+            translated = _request([p.masked for p in plans], config, previous, api_idx, cancelled, hints, source)
             return [p.restore(t) for p, t in zip(plans, translated)]
         except (InvalidOutput, ValueError):
             pass

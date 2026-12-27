@@ -126,6 +126,24 @@ class APITests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("历史翻译：「晚上」", prompts["「次」"])
             self.assertNotIn("午后", prompts["「次」"])
 
+    async def test_smart_story_notes_are_projected_before_logical_lines(self):
+        prompts = []
+
+        def echo(request):
+            user = json.loads(request.content)["messages"][-1]["content"]
+            prompts.append(user)
+            return response(user.split("简体中文：\n")[-1])
+
+        async with self.client(echo, LLM_HISTORY_MODE="smart", LLM_RETRIES="0") as client:
+            api.app.state.backend.story_notes = {"ミカ": "隐藏信息", "レン": "团长", "星乃": "店主"}
+            text = "`星乃だ。\nおはよう。`\n<script>\r\nミカ\r\n</script>レンだ。"
+            result = await client.get("/", params={"text": text})
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.json(), text)
+            self.assertIn("星乃：店主", prompts[0])
+            self.assertNotIn("隐藏信息", repr(prompts))
+            self.assertIn("レン：团长", prompts[-1])
+
     async def test_sg_does_not_split_templates_or_publish_invalid_cache(self):
         answers = iter(["猫>", "猫>", "小猫", "控制符【1】月 > 星控制符【2】"])
         prompts = []

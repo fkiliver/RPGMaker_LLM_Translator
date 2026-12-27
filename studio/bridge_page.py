@@ -47,7 +47,7 @@ class BridgePage(Page):
         form.addLayout(row(field("端口", self.port), field("Chat Completions 地址", self.endpoint), gap=15))
         form.addLayout(row(self.copy, None))
         form.addWidget(divider())
-        self.use_project = checkbox("使用当前工程的词表和上文设置")
+        self.use_project = checkbox("使用当前工程的词表、剧情记忆和上文设置")
         self.use_project.toggled.connect(self.sync)
         form.addWidget(self.use_project)
         self.origin = Elide("", "hint")
@@ -62,8 +62,8 @@ class BridgePage(Page):
         )
         help_layout.addWidget(
             label(
-                "只监听 127.0.0.1。运行期间本机程序可请求翻译。模型、密钥和词表使用启动时的设置，"
-                "更改后需要重启该服务。关闭工作台会一并停止。",
+                "只监听 127.0.0.1。运行期间本机程序可请求翻译。模型、密钥、词表和剧情记忆均采用启动时的设置。"
+                "切换工程或修改设置后，请重启服务以应用更改。关闭工作台会一并停止服务。",
                 "hint",
                 wrap=True,
             )
@@ -88,7 +88,7 @@ class BridgePage(Page):
             self.origin.setText(self.source)
         else:
             use = bool(ws and self.use_project.isChecked())
-            self.origin.setText("使用工程 · " + ws.name if use else "独立会话 · 不传递工程词表或游戏文本")
+            self.origin.setText("使用工程 · " + ws.name if use else "独立会话 · 不传递工程词表或剧情记忆")
             self.info.setText(self.app.connection().model or "请先选择模型")
 
     def copy_url(self):
@@ -110,6 +110,8 @@ class BridgePage(Page):
             )
         elif ws:
             options.update({k: ws.document.options[k] for k in BASE})
+        if ws:
+            options["story_notes"] = dict(ws.notes)
         self.source = self.origin.text()
         port = self.port.value()
         self.app.run(

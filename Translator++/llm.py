@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from importlib.util import find_spec
+from itertools import islice
 import json
 import math
 import multiprocessing
@@ -20,6 +21,7 @@ from Mtool import responses_api
 from Mtool.game_text import BREAK, needs_translation as contains_japanese, tokens, visible
 from Mtool.glossary import Glossary, Term, Protection
 from Mtool.semantics import RULE_ERROR, RULE_HINT, RuleMismatch
+from Mtool.story_notes import format_notes, select_notes, validate_notes, visible_story_text
 
 
 class TranslationError(Exception):
@@ -96,6 +98,8 @@ class Backend:
         if mode not in ("full", "partial"):
             raise ValueError("LLM_DICT_MODE 应为 Partial 或 Full")
         self.full_dictionary = mode == "full"
+        # The desktop's opt-in project snapshot is never inherited from the environment.
+        self.story_notes = validate_notes(options.get("story_notes", {}) if options is not None else {})
         self.max_tokens = int(setting("LLM_MAX_TOKENS", "512"))
         self.sampling = {}
         for name, limit in (("temperature", 2), ("top_p", 1)):
@@ -273,9 +277,23 @@ def logical_lines(text):
     yield text[cursor:], ""
 
 
+def request_lines(text, backend):
+    """Project complete markup before splitting the text into requests."""
+    rows = None
+    if getattr(backend, "story_notes", None) and BREAK.search(text):
+        rows = iter(visible_story_text(text).split("\n"))
+    for source, ending in logical_lines(text):
+        note_source = None
+        if rows is not None:
+            # A single display template may cover several logical display rows.
+            count = 1 + sum(t.kind == "break" for t in tokens(source)) if BREAK.search(source) else 1
+            note_source = "\n".join(islice(rows, count))
+        yield source, ending, note_source
+
+
 @lru_cache(maxsize=1024)
-def _translate_checked(llm, text, history, terms, valid=None):
-    # Terms are immutable values. Changing the dictionary or history invalidates a cached translation.
+def _translate_checked(llm, text, history, terms, valid=None, reference=""):
+    # The immutable key includes only the facts actually sent for this source.
     glossary = Glossary(terms)
     counter = 1
     protect_rules = False
@@ -292,6 +310,8 @@ def _translate_checked(llm, text, history, terms, valid=None):
             if protect_rules:
                 hints.append(RULE_HINT)
             hints.extend(term.line() for term in terms if not term.lock)
+            if reference:
+                hints.append(reference)
             result = llm.complete(llm.request(plan.masked, history, "\n".join(hints)))
         try:
             if len(BREAK.findall(plan.masked)) != len(BREAK.findall(result)):
@@ -310,7 +330,7 @@ def _translate_checked(llm, text, history, terms, valid=None):
     raise TranslationError(f"尝试 {llm.retries + 1} 次后，控制符或行结构仍与原文不一致")
 
 
-def translate(llm, text, history=(), local_dicts=(), global_dicts=(), *, valid=None):
+def translate(llm, text, history=(), local_dicts=(), global_dicts=(), *, valid=None, note_source=None):
     if not contains_japanese(text):
         return text
     local = {term.src: term for term in _entries(local_dicts)}
@@ -320,7 +340,10 @@ def translate(llm, text, history=(), local_dicts=(), global_dicts=(), *, valid=N
     history = tuple(h if isinstance(h, str) else tuple(h) for h in history)
     # Preserve resource rows in mixed records without breaking a multi-line embedded expression.
     if BREAK.search(text) and any(kind == "resource" for _, _, kind in outer_spans(text)):
-        return "".join(translate(llm, line, history, (), glossary, valid=valid) + ending
-                       for line, ending in logical_lines(text))
+        return "".join(translate(llm, line, history, (), glossary, valid=valid, note_source=visible) + ending
+                       for line, ending, visible in request_lines(text, llm))
     selected = glossary.entries if llm.full_dictionary else (term for _, _, term in glossary.matches(text))
-    return _translate_checked(llm, text, history, tuple(dict.fromkeys(selected)), valid)
+    notes = getattr(llm, "story_notes", {})
+    source = text if note_source is None else note_source
+    reference = format_notes(select_notes(source, notes)) if notes else ""
+    return _translate_checked(llm, text, history, tuple(dict.fromkeys(selected)), valid, reference)

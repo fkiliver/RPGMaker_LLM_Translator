@@ -58,6 +58,7 @@ class StrategyPage(Page):
     def __init__(self, app):
         super().__init__(app, "翻译策略", "仅作用于当前工程")
         self.loading, self.edited = True, False
+        self.add_button("剧情记忆", lambda: app.assistant.notes(), "book")
         self.add_button("长剧情推荐值", self.story, "bolt")
         self.reset = self.add_button("还原", lambda: self.bind_workspace(self.app.ws), "undo")
         self.save = self.add_button("保存策略", self.apply, "save", "primary")
@@ -271,6 +272,7 @@ class StrategyPage(Page):
             }
         return dict(
             terms=ws.terms,
+            story_notes=ws.notes,
             context_size=self.history_count.value(),
             context_chars=self.chars.value(),
             context_mode=self.mode.currentData(),

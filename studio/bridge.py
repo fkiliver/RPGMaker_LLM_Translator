@@ -7,8 +7,6 @@ from threading import Event, Thread
 from time import monotonic, sleep
 from urllib.parse import urlsplit
 
-from Mtool.glossary import Glossary
-
 HOST = "127.0.0.1"
 
 
@@ -26,8 +24,7 @@ class TranslatorBridge:
     def start(self, connection, port, *, terms, options):
         if self.running:
             raise ValueError("Translator++ 服务正在运行，请先停止。")
-        connection.validate()
-        glossary = Glossary.from_dict(terms)
+        config = connection.config({**options, "terms": terms}, {})
         url = urlsplit(connection.route)
         # Only load the API adapter after the user explicitly enables this optional integration.
         import uvicorn
@@ -49,14 +46,16 @@ class TranslatorBridge:
             listener.close()
             raise ValueError("模型地址不能指向 Translator++ 服务自身。")
         self.address = f"http://{HOST}:{port}/v1/chat/completions"
-        self.summary = f"{connection.model}   ·   {len(terms)} 个术语   ·   {options['context_size']} 句上文"
+        self.summary = (
+            f"{connection.model}   ·   {len(terms)} 个术语   ·   "
+            f"{len(config['story_notes'])} 条剧情记忆   ·   {config['context_size']} 句上文"
+        )
         self.problem = False
         self.cancel = Event()
 
         def run():
             try:
                 with closing(listener):
-                    config = connection.config({**options, "terms": terms}, {})
                     settings = {
                         "LLM_MAX_TOKENS": connection.limit,
                         "LLM_RETRIES": connection.retries,
@@ -65,6 +64,7 @@ class TranslatorBridge:
                         else str(connection.temperature),
                         "LLM_TOP_P": "" if connection.top_p is None else str(connection.top_p),
                         "LLM_DICT_MODE": "Partial",
+                        "story_notes": config["story_notes"],
                     }
                     backend = HTTPBackend(
                         config["model_type"],
@@ -82,10 +82,10 @@ class TranslatorBridge:
                         api.get("/health")(health)
                         api.get("/")(single_translate)
                         state = api.state
-                        state.history = options["context_size"]
-                        state.chars = options["context_chars"]
-                        state.mode = options["context_mode"]
-                        state.terms = glossary
+                        state.history = config["context_size"]
+                        state.chars = config["context_chars"]
+                        state.mode = config["context_mode"]
+                        state.terms = config["terms"]
                         state.workers = connection.workers
                         state.executor = pool
                         state.backend = backend

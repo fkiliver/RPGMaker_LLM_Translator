@@ -41,6 +41,7 @@ class Workspace:
         self.policy = policy.defaults() if self.unity else None
         if self.unity and document:
             self.policy["Dict"] = document.options["terms"]
+            self.policy["StoryNotes"] = document.options.get("story_notes", {})
         self.policy_rev = 0
         self.policy_dirty = False
         self.legacy = {}
@@ -82,6 +83,18 @@ class Workspace:
     @property
     def terms(self):
         return self.policy["Dict"] if self.unity else self.document.options["terms"]
+
+    @property
+    def notes(self):
+        if self.unity:
+            return self.policy["StoryNotes"]
+        return self.document.options.get("story_notes", {})
+
+    def set_notes(self, notes):
+        if self.unity:
+            self.set_options({**self.policy, "StoryNotes": notes})
+        else:
+            self.set_options({**self.document.options, "story_notes": notes})
 
     @property
     def active_terms(self):
@@ -130,6 +143,8 @@ class Workspace:
         self.policy_rev = saved["rev"]
         if saved["options"] is not None:
             self.policy = policy.checked(saved["options"])
+            if "StoryNotes" not in saved["options"] and "storynotes" in self.legacy:
+                self.policy = policy.from_ini({"storynotes": self.legacy["storynotes"]}, current=self.policy)
         else:
             self.policy = policy.from_ini(self.legacy)
         Glossary.from_dict(self.policy["Dict"])
@@ -150,21 +165,29 @@ class Workspace:
             unity=True,
             origin=path,
             key=key,
-            options={**BASE, "terms": self.active_terms},
+            options={**BASE, "terms": self.active_terms, "story_notes": self.notes},
         )
         if key and (not doc.rev or self.card.get("total") != len(doc.keys) or doc.old_cache_keys):
             self.card = doc.commit(force=True)
         return doc
 
-    def save(self, *, exported=False):
+    def save(self, *, exported=False, check_policy=False):
         if self.unity and self.policy_dirty and self.card:
             options = policy.checked(self.policy)
             Glossary.from_dict(options["Dict"])
+            if self.document and self.document.key:
+                self.card = self.document.commit(
+                    force=True, exported=exported, strategy_options=options, strategy_rev=self.policy_rev
+                )
+                self.policy_rev += 1
+                self.policy_dirty = False
+                return
             result = projects.strategy(self.card["id"], rev=self.policy_rev, options=options)
             self.card, self.policy_rev = result["project"], result["rev"]
             self.policy_dirty = False
         if self.document:
-            card = self.document.commit(exported=exported)
+            expected = self.policy_rev if check_policy and self.unity else None
+            card = self.document.commit(exported=exported, expected_strategy_rev=expected)
             if card:
                 self.card = card
 
@@ -174,8 +197,9 @@ class Workspace:
             Glossary.from_dict(updated["Dict"])
             if self.document:
                 terms = updated["Dict"] if updated["DictMode"] != "None" else {}
-                if terms != self.document.options["terms"]:
-                    self.document.apply_options({**self.document.options, "terms": terms})
+                options = {**self.document.options, "terms": terms, "story_notes": updated["StoryNotes"]}
+                if options != self.document.options:
+                    self.document.apply_options(options)
             self.policy = updated
             self.policy_dirty = True
             self.plan = None

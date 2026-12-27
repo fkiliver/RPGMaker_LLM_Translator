@@ -31,7 +31,22 @@ def main():
         if verify:
             from studio.verification import verify_bundle
 
-            return verify_bundle(app, plus=sys.argv[1] == "--verify-bridge")
+            # Qt signal callbacks can fail without propagating to the event-loop caller.
+            # A verification run must still fail on those exceptions.
+            callback_errors = []
+            previous = sys.excepthook
+
+            def failed(kind, value, tb):
+                callback_errors.append(kind.__name__)
+                if sys.stderr:
+                    previous(kind, value, tb)
+
+            sys.excepthook = failed
+            try:
+                result = verify_bundle(app, plus=sys.argv[1] == "--verify-bridge")
+                return result or (13 if callback_errors else 0)
+            finally:
+                sys.excepthook = previous
         window = Studio()
     except Exception as exc:
         if verify:

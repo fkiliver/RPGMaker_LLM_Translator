@@ -34,6 +34,17 @@ _TAG = re.compile(
     r"</?(?:b|i|s|u|br|color|size|font|style|link|sprite|mark|pos|alpha|align|material|voffset|space|nobr|"
     r"noparse|sub|sup|quad|indent|cspace|mspace|line-height|rotate|width|margin|gradient|ruby|rt|a|allcaps|uppercase|lowercase|smallcaps|strikethrough|font-weight|line-indent|margin-left|margin-right|page)(?=[\s=>/])"
     r"|<#[0-9a-f]{3,8}>", re.I | re.ASCII)
+# Mod attributes and script bodies are data too. Leave bare unknown labels
+# (e.g. <pageant>) and Translator++'s <SG...:text> fields to their callers.
+_MOD_TAG = re.compile(r"<(?!SG)[A-Za-z][\w:.-]*(?:\s+[\w:.-]+)*\s*=|</[A-Za-z][\w:.-]*\s*>")
+_SCRIPT = re.compile(r"<script(?=[\s>/])", re.IGNORECASE | re.ASCII)
+_SCRIPT_END = re.compile(r"</script\s*>", re.IGNORECASE | re.ASCII)
+# An equals sign alone also occurs in displayed stats (e.g. HP=残り).
+_STATEMENT = re.compile(
+    r"[ \t]*(?://|(?:let|const|var)[ \t]+[\w$]+[ \t]*=(?!=)"
+    r"|[A-Za-z_$][\w$]*(?:\??\.[\w$]+)+[ \t]*=(?!=)"
+    r"|[A-Za-z_$][\w$]*[ \t]*=[ \t]*['\"\x60]"
+    rf"|(?:[a-z_$][\w$]*\??\.){{2,}}[{_LOCAL}][{_LOCAL}0-9_]*;?[ \t]*$)", re.ASCII)
 _SYMBOL = re.compile(r"[♡♥❤⭐💕💗💖💘💝💞💓♪♫♬★☆✦✧◆◇※♂♀↑↓→←↔◎●○■□▶▼▲△▽]"
                      r"[\ufe0e\ufe0f]?")
 _PAIRS = {"(":")", "[":"]", "{":"}", "<":">"}
@@ -136,6 +147,11 @@ def tokens(text, reference=()):
                 index += 1
                 i = limit
                 continue
+            if i > template_close and _STATEMENT.match(text, i, limit):
+                yield Token(i, limit, "literal")
+                index += 1
+                i = limit
+                continue
         if c in "\r\n":
             i = BREAK.match(text, i).end()
             kind = "break"
@@ -151,7 +167,7 @@ def tokens(text, reference=()):
                 if close < 0:
                     i = -1
                 elif ((index < len(reference) and reference[index] == "`" or JAPANESE.search(text, i+1, close-1))
-                      and not _CODE.match(text[i+1:close-1])):
+                      and not _CODE.match(text[i+1:close-1]) and not _STATEMENT.match(text, i+1, close-1)):
                     # The delimiters are immutable, the display text between them is translatable.
                     template_close = close-1
                     i += 1
@@ -172,10 +188,23 @@ def tokens(text, reference=()):
                 i = end
             elif text[start:i].endswith("`"):
                 kind = "literal"
+        elif c == "<" and text.startswith("<!--", i):
+            close = text.find("-->", i+4)
+            i = close + 3 if close >= 0 else -1
+            kind = "literal"
+        elif c == "<" and _SCRIPT.match(text, i):
+            i = balanced_end(text, i)
+            if i > start and not text[start:i-1].rstrip().endswith("/"):
+                close = _SCRIPT_END.search(text, i)
+                i = close.end() if close else -1
+            kind = "literal"
         elif c == "<" and _TAG.match(text, i):
             i = balanced_end(text, i)
             if i > start and any(x in text[start:i] for x in ("`","${","\\","'","\"")):
                 kind = "literal"
+        elif c == "<" and _MOD_TAG.match(text, i):
+            i = balanced_end(text, i)
+            kind = "literal"
         elif c in "{}%控⟦Z" and (m := _ATOM.match(text, i)):
             i = m.end()
             if c in "控⟦":
