@@ -53,7 +53,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: fkiliver/SakuraTranslator
-          ref: e36f071661b8c80049b0ab647476a157dce1353e # v0.9.0 Unity core
+          ref: f7f64cc8d90ff3f58dd84b20112e52ed25421b07 # v0.10.0-preview.1 Unity core
           path: SakuraTranslator
           persist-credentials: false
       - uses: actions/setup-python@v7
@@ -70,6 +70,9 @@ jobs:
       - name: Test the editor, projects and integration with the Unity core
         working-directory: RPGMaker_LLM_Translator
         run: python -X utf8 -m unittest discover -s studio_tests -v
+      - name: Report glossary, evidence, context and editing quality on the offline corpus
+        working-directory: RPGMaker_LLM_Translator
+        run: python -X utf8 scripts/evaluate-assistant.py
       - name: Compile Mono plugin
         working-directory: SakuraTranslator
         run: dotnet build SakuraTranslate.sln -c Release

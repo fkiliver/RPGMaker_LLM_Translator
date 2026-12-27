@@ -2,6 +2,18 @@
 
 翻译 RPG Maker 游戏中的日文对白。MV / MZ 可直接提取标准 JSON，复用 MTool 旧译，再导出游戏补丁。也可以导入 MTool 文本，或为 Translator++ 提供本地翻译服务。
 
+## 当前开发版 · 0.10.0-preview.1
+
+打开 **智能助手**（Ctrl+7）试用内置示例。先让助手按选区识别人名、地点和道具，再逐条核对出处。确认的剧情记忆会用于后续翻译。 [查看图文指南](docs/assistant.md)，了解独立分析模型、跨场景抽样、工程问答和暂停续跑。
+
+![带原文依据的术语和译文审核](docs/assistant-review.png)
+
+使用分析模型时，可以把 **交叉复查** 设为 3 项。助手先提取候选，再回看其他出处和反例。只有经你勾选确认的内容才会写入工程。[离线评估与复测方法](docs/assistant-eval.md)。
+
+构建本预览版需将两个项目的配套源码并排放置。下方正式版下载仍是 0.9.0，未包含智能助手。
+
+## 正式版下载
+
 **[下载 Windows x64 完整包](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.9.0/SakuraStudio-v0.9.0-win-x64.zip)**　·　[单文件 EXE](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.9.0/SakuraStudio-v0.9.0-win-x64.exe)　·　[正式版与校验值](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/tag/v0.9.0)　·　[图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki)
 
 两个项目提供同一套 **游戏翻译助手 v0.9.0**。选一个下载即可。完整包带示例、说明和 Unity 离线依赖。单文件版在需要时获取缺少的依赖。两种版本都需要另备模型服务。

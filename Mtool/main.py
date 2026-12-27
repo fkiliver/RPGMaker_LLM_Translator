@@ -15,13 +15,15 @@ from tqdm import tqdm
 if __package__:
     from .context import Window, boundary, story
     from .glossary import Glossary
+    from .story_notes import validate_notes
     from .task_file import Rows, TaskFile, atomic_write
-    from .translator import TranslationError, needs_translation, translate_batch, translate_text
+    from .translator import TranslationError, needs_translation, translate_batch, translate_text as translate_text
 else:
     from context import Window, boundary, story
     from glossary import Glossary
+    from story_notes import validate_notes
     from task_file import Rows, TaskFile, atomic_write
-    from translator import TranslationError, needs_translation, translate_batch, translate_text
+    from translator import TranslationError, needs_translation, translate_batch, translate_text as translate_text
 
 
 DEFAULTS = {
@@ -34,6 +36,7 @@ DEFAULTS = {
     "use_dict": False,
     "dict": {},
     "dict_mode": "Partial",
+    "story_notes": {},
     "save_frequency": 100,
     "max_workers": 1,
     "context_size": 0,
@@ -110,6 +113,7 @@ def build_config(settings, use_env=True):
         raise ValueError("dict_mode 应为 Partial 或 Full")
     if config["context_mode"] not in ("all","smart","story"):
         raise ValueError("context_mode 应为 all、smart 或 story")
+    config["story_notes"] = validate_notes(config["story_notes"])
     config["terms"] = Glossary.from_dict(config["dict"] if config["use_dict"] else {})
     return config
 
@@ -124,18 +128,19 @@ def load_config():
     return build_config(settings)
 
 
-def _batches(rows, indices, size, smart=False, breaks=(), speakers=()):
+def _batches(rows, indices, size, smart=False, breaks=(), speakers=(), *, notes=False):
     batch = []
     previous_story = None
     for i in indices:
         source = rows.sources[i]
         multiline = "\r" in source or "\n" in source
-        current_story = (source in speakers or story(source)) if smart and not multiline and not boundary(source) else None
-        if batch and (source in breaks or multiline or i != batch[-1] + 1 or len(batch) == size or
-                      smart and (current_story is None or current_story != previous_story)):
+        separate = multiline or (smart or notes) and boundary(source)
+        current_story = (source in speakers or story(source)) if smart and not separate else None
+        if batch and (source in breaks or separate or i != batch[-1] + 1 or len(batch) == size or
+                      smart and current_story != previous_story):
             yield batch
             batch = []
-        if multiline or smart and current_story is None:
+        if separate:
             yield [i]
         else:
             batch.append(i)
@@ -186,7 +191,10 @@ def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None
     if on_progress:
         on_progress(completed, active, failures)
     speakers = config.get("speakers", ()) if config["context_mode"] == "story" else ()
-    streams = [_batches(rows, indices, config["batch_size"], smart, breaks, speakers) for indices in todo]
+    # A shared reference belongs to just one scene even when dialogue history is disabled.
+    notes = bool(config.get("story_notes"))
+    streams = [_batches(rows, indices, config["batch_size"], smart, breaks, speakers, notes=notes)
+               for indices in todo]
     pending = {}
     request_no = 0
 

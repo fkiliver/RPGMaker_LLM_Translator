@@ -1,19 +1,69 @@
 import json
 import os
 from dataclasses import replace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
-
 from support import Isolated
 
 from studio.bridge import TranslatorBridge
+from studio.bridge_page import BridgePage
 from studio.connection import Connection
 from studio.documents import BASE, Document
 from studio.fragments import fragment_plan
 
 
 class BridgeTests(Isolated):
+    def test_project_snapshot_is_opt_in_for_both_engines(self):
+        page = Mock()
+        page.app.run.side_effect = lambda title, start, *args, **kwargs: start(None)
+        ws = Mock(active_terms={"ミカ": "美嘉"}, notes={"ミカ": "团长"})
+        ws.document.options = dict(BASE, story_notes=ws.notes)
+        ws.policy = {"HistoryMode": "Story", "HistoryChars": 192, "HistorySize": 4}
+        for project, enabled, unity in (
+            (None, True, False),
+            (ws, False, False),
+            (ws, True, False),
+            (ws, True, True),
+        ):
+            page.app.ws = project
+            page.use_project.isChecked.return_value = enabled
+            ws.unity = unity
+            BridgePage.start(page)
+            sent = page.bridge.start.call_args.kwargs
+            notes = sent["options"].get("story_notes", {})
+            self.assertEqual(notes, ws.notes if project and enabled else {})
+            self.assertIsNot(notes, ws.notes)
+            self.assertEqual(sent["terms"], ws.active_terms if project and enabled else {})
+
+    def test_bridge_selects_only_visible_sg_fields_and_restarts_cleanly(self):
+        bridge = TranslatorBridge()
+        self.addCleanup(bridge.stop)
+        conn = Connection(model="local-test", retries=0)
+        notes = {"ミカ": "店主的徒弟", "商人": "不可发送"}
+        terms = {"ミカ": ["美嘉", "团长", "lock"]}
+        rows = ["<SG商人:ミカだ。>"]
+        body = {"messages": [{"role": "user", "content": json.dumps(rows)}]}
+        with (
+            patch("llm.HTTPBackend.complete", return_value="控制符【1】来了。") as model,
+            httpx.Client(timeout=5, trust_env=False) as local,
+        ):
+            for settings in (dict(BASE, story_notes=notes), BASE.copy()):
+                url = bridge.start(conn, 0, terms=terms, options=settings)
+                notes.clear()
+                result = local.post(url, json=body)
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertEqual(
+                    json.loads(result.json()["choices"][0]["message"]["content"]),
+                    ["<SG商人:美嘉来了。>"],
+                )
+                bridge.stop()
+        first, last = (call.args[0]["messages"][-1]["content"] for call in model.call_args_list)
+        self.assertIn("ミカ：店主的徒弟", first)
+        self.assertIn("#专名 美嘉 团长", first)
+        self.assertNotIn("不可发送", first)
+        self.assertNotIn("剧情参考", last)
+
     def test_optional_api_preserves_sg_and_does_not_inherit_environment(self):
         bridge = TranslatorBridge()
         self.addCleanup(bridge.stop)

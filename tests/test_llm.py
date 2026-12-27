@@ -132,6 +132,44 @@ class TranslatorTests(unittest.TestCase):
             {"role": "user", "content": "将下面的日文文本翻译成中文：はい"},
         ])
 
+    def test_cache_tracks_matched_story_reference_before_name_masking(self):
+        notes = {"ミカ": "与店主是旧友", "王女": "隐藏标签"}
+        model = llm.Backend("sakura2", options={"story_notes": notes})
+        notes.clear()
+        source = r"\N<王女>ミカが来た。"
+        terms = llm.Glossary.from_dict({"ミカ": ["美嘉", "团长", "lock"]})
+        model.complete = Mock(side_effect=["控制符【1】控制符【2】" + rest
+                                           for rest in ("来了。", "回来了。", "到了。")])
+
+        def run():
+            return llm.translate(model, source, global_dicts=terms)
+
+        self.assertEqual(run(), r"\N<王女>美嘉来了。")
+        model.story_notes["王女"] = "未命中不会改变缓存"
+        self.assertEqual(run(), r"\N<王女>美嘉来了。")
+        model.story_notes["ミカ"] = "刚结束旅行"
+        self.assertEqual(run(), r"\N<王女>美嘉回来了。")
+        model.story_notes.clear()
+        self.assertEqual(run(), r"\N<王女>美嘉到了。")
+        first, second, last = [call.args[0]["messages"][-1]["content"]
+                               for call in model.complete.call_args_list]
+        self.assertIn("#专名 美嘉 团长", first)
+        self.assertIn("ミカ：与店主是旧友", first)
+        self.assertIn("ミカ：刚结束旅行", second)
+        self.assertNotIn("剧情参考", last)
+        self.assertNotIn("王女", first + second + last)
+        with self.assertRaises(ValueError):
+            llm.Backend("sakura2", options={"story_notes": {"ミカ": "<think>"}})
+
+    def test_mixed_resource_rows_keep_custom_attribute_opaque_for_story_notes(self):
+        self.model.story_notes = {"ミカ": "隐藏信息", "レン": "团长"}
+        self.model.complete.side_effect = lambda data: data["messages"][-1]["content"].split("简体中文：\n")[-1]
+        source = 'img/ミカ.png\r\n<mod alt="\nミカ\n">レンだ。'
+        self.assertEqual(llm.translate(self.model, source), source)
+        prompts = [c.args[0]["messages"][-1]["content"] for c in self.model.complete.call_args_list]
+        self.assertNotIn("隐藏信息", repr(prompts))
+        self.assertIn("レン：团长", prompts[-1])
+
     def test_direct_translation_only_uses_displayed_terms_and_prose(self):
         self.model.complete.return_value = "星野的控制符【1】"
         terms = [{"src": "星", "dst": "星星"}, {"src": "星乃", "dst": "星野"},

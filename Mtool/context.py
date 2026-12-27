@@ -73,7 +73,11 @@ def related_indices(items, tags, size, budget):
 def boundary(text):
     """Only a boundary at the start of a record permits a new worker lane."""
     first = BREAK.split(text, maxsplit=1)[0]
-    return not first.strip() or bool(_SCENE.match(first.strip())) or "\f" in first
+    if not first.strip() or _SCENE.match(first.strip()) or "\f" in first:
+        return True
+    # Use the same visible row as the history window. A colour/style wrapper
+    # must not let one model batch span two chapters. Ignore script contents.
+    return any(c in first for c in "\\<[{") and _project(text)[0][0][1]
 
 
 def _project(text, reference=()):

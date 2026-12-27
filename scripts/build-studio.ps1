@@ -61,7 +61,7 @@ VSVersionInfo(
         $flags += @("--add-data","$dll;$runtime")
     }
     foreach ($asset in @("studio/theme.qss","studio/mark.svg","studio/arrow.svg","studio/check.svg","studio/up.svg",
-                         "web/art.png","docs/examples/story.json")) {
+                         "web/art.png","docs/examples/story.json","docs/examples/assistant.json")) {
         $source = (Resolve-Path -LiteralPath $asset).Path
         $target = Split-Path $asset -Parent
         $flags += @("--add-data","$source;$target")

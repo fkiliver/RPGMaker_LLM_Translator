@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from pydantic import ValidationError
 
-from Mtool import projects
+from Mtool import project_text, projects
 from Mtool.library import scan
 
 
@@ -138,6 +138,54 @@ class ProjectTests(unittest.TestCase):
         db.close()
         with self.assertRaisesRegex(ValueError, "版本"):
             projects.catalog()
+
+    def test_legacy_edits_preserve_only_this_projects_reviewed_notes(self):
+        one = projects.register(self.first, "rpg", "MV")
+        two = projects.register(self.second, "rpg", "MV")
+        legacy = {
+            "terms": {},
+            "context_mode": "story",
+            "context_size": 3,
+            "context_chars": 128,
+            "line_limit": 0,
+        }
+        notes = {"ミカ": "与店主是旧友"}
+
+        def open_draft(project, version):
+            return project_text.Binding(project, "native", version, {"data": {"ミカだ": ""}}, "test")
+
+        def save(draft, settings):
+            draft.save(
+                project_text.Changes(
+                    ticket=draft.ticket,
+                    rev=draft.rev,
+                    total=1,
+                    done=0,
+                    alerts=0,
+                    changes=[],
+                    options=settings,
+                )
+            )
+            return projects.read(*draft.key)["options"]
+
+        draft = open_draft(one, "v1")
+        self.assertEqual(project_text.Settings(**legacy).story_notes, {})
+        self.assertEqual(save(draft, legacy), legacy)
+        for bad in (None, [], {"ミカ": "a\nb"}, {"ミカ": "X->Y"}, {"A": "不可触发"}):
+            with self.assertRaises(ValidationError):
+                save(draft, dict(legacy, story_notes=bad))
+        self.assertEqual(projects.read(*draft.key)["rev"], 1)
+        self.assertEqual(save(draft, dict(legacy, story_notes=notes))["story_notes"], notes)
+        reopened = open_draft(one, "v1")
+        changed = dict(legacy, context_size=5)
+        self.assertEqual(save(reopened, changed), dict(changed, story_notes=notes))
+        self.assertEqual(save(reopened, None)["story_notes"], notes)
+        self.assertEqual(save(open_draft(two, "v1"), legacy), legacy)
+        newer = open_draft(one, "v2")
+        self.assertEqual(save(newer, None)["story_notes"], notes)
+        self.assertEqual(save(newer, dict(legacy, story_notes={}))["story_notes"], {})
+        self.assertFalse(open_draft(one, "v2").options["story_notes"])
+        self.assertEqual(open_draft(one, "v1").options["story_notes"], notes)
 
     def test_two_windows_cannot_overwrite_a_newer_revision(self):
         def add(_):

@@ -10,8 +10,8 @@ import re
 from fastapi import FastAPI, HTTPException, Request
 import uvicorn
 
-from llm import (HTTPBackend, TranslationError, create_backend, logical_lines, outer_spans,
-                 read_dictionary, translate, worker_count)
+from llm import (HTTPBackend, TranslationError, create_backend, outer_spans,
+                 read_dictionary, request_lines, translate, worker_count)
 from Mtool.context import Window
 
 # 全局字典，只会将相关项传入模型。
@@ -103,8 +103,10 @@ def data_translate(state, data, window):
         if fields and start == end:
             continue  # An empty field or flag is not a scene break.
         value = data[start:end]
-        for source, ending in logical_lines(value) if smart else [(value, "")]:
-            result = translate(state.backend, source, window.for_text(source), (), state.terms, valid=valid)
+        parts = request_lines(value, state.backend) if smart else [(value, "", None)]
+        for source, ending, note_source in parts:
+            result = translate(state.backend, source, window.for_text(source), (), state.terms,
+                               valid=valid, note_source=note_source)
             out.extend((result, ending))
             if smart:
                 window.add(source, result)

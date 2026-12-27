@@ -43,6 +43,7 @@ PATHS = {
     "edit": "M4 15L16 3l5 5L9 20H4z M13 6l5 5",
     "file": "M5 3h9l5 5v13H5z M14 3v5h5 M9 13h6 M9 17h4",
     "copy": "M8 8h12v13H8z M4 16V3h12",
+    "spark": "M11 4C10 10 8 12 2 13Q10 14 11 22Q12 14 20 13Q12 12 11 4Z M19 2v6 M16 5h6",
     "bolt": "M14 2L5 13h6l-1 9 9-12h-6z",
     "shield": "M12 3l8 3v6q-1 7-8 10-7-3-8-10V6z M8 12l3 3 5-6",
     "close": "M6 6l12 12 M18 6L6 18",

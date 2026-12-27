@@ -65,6 +65,85 @@ def verify_projects(app, window, root):
     )
 
 
+def verify_assistant(app, window):
+    """Exercise the bundled tools, including the dry-run model path. No connection is built."""
+    from dataclasses import replace
+    from .harness import approval, runner
+    from .harness.project import Snapshot
+    from .harness.research import research
+    from .harness.sampling import sample
+
+    window.demo_assistant()
+    assistant = window.assistant
+    snap = assistant.snapshot
+    if not snap or not sample(snap.lines, 8):
+        return False
+    request = runner.Request(skills=tuple(runner.SKILLS), mode="local", batch=12)
+    store = assistant.store
+    record = runner.execute(snap, store, request=request)
+    assistant.display(record)
+    app.processEvents()
+    if record["status"] != "ready" or record["stats"]["calls"] or window.grab().isNull():
+        return False
+    selected = {i: p for i, p in enumerate(assistant.results.items) if p.source == "ルナ" and p.target == "露娜"}
+    if not selected:
+        return False
+    change = approval.apply(window.ws, record, store, selected)
+    restored = approval.revert(change.workspace, change.undo)
+    if Snapshot.capture(restored.workspace).fingerprint != snap.fingerprint:
+        return False
+    dry = replace(request, mode="model")
+    for step in runner.schedule(snap, dry).steps:
+        item = runner.preview(snap, dry, step)
+        if item["kind"] not in ("model", "skip"):
+            return False
+    answer = research("ミカ", snap.lines, snap.active_terms, snap.notes)
+    assistant.switch("ask")
+    assistant.chat.reply("ミカ", answer, snap.lines)
+    app.processEvents()
+    return bool(answer.evidence and not answer.model and not window.grab().isNull())
+
+
+def verify_provider():
+    """A local fixture also exercises HTTPX's dynamically loaded async backend when frozen."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import json
+    from threading import Thread
+
+    from .connection import Connection
+    from .harness.provider import Provider
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            raw = self.rfile.read(min(16384, int(self.headers["Content-Length"])))
+            request = json.loads(raw)
+            if self.path != "/v1/chat/completions" or request.get("model") != "offline-fixture":
+                self.send_error(400)
+                return
+            text = json.dumps({"greeting": True})
+            response = {"choices": [{"message": {"content": text}, "finish_reason": "stop"}]}
+            data = json.dumps(response).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        thread.start()
+        try:
+            conn = Connection(endpoint=f"http://127.0.0.1:{server.server_port}/v1",
+                              model="offline-fixture", retries=0, timeout=5)
+            return Provider(conn)("probe", "判断是否为问候语", {"text": "こんにちは"}) == {"greeting": True}
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+
+
 def verify_bundle(app, *, plus=False):
     with tempfile.TemporaryDirectory(prefix="studio-verify-") as temp:
         for name in ("LOCALAPPDATA", "XDG_STATE_HOME", "XDG_CONFIG_HOME"):
@@ -84,7 +163,7 @@ def verify_bundle(app, *, plus=False):
         window.demo()
         if not window.ws or not window.ws.document.data:
             return 5
-        for page in ("editor", "terms", "policy", "model", "plus", "tasks", "library"):
+        for page in ("editor", "assistant", "terms", "policy", "model", "plus", "tasks", "library"):
             window.go(page)
             app.processEvents()
             if window.active != page or window.grab().isNull():
@@ -92,6 +171,8 @@ def verify_bundle(app, *, plus=False):
         text = translation_cache.patch([("旅の駅", "旅行车站")])
         if translation_cache.parse(text.decode())[0] != {"旅の駅": "旅行车站"}:
             return 7
+        if not verify_assistant(app, window):
+            return 12
         if not verify_projects(app, window, Path(temp) / "library"):
             return 10
         if any(x in sys.modules for x in ("desktop.server", "workbench", "PySide6.QtWebEngineWidgets")):
@@ -102,6 +183,8 @@ def verify_bundle(app, *, plus=False):
             from .connection import Connection
             from .documents import BASE
 
+            if not verify_provider():
+                return 14
             bridge = window.plus.bridge
             try:
                 url = bridge.start(
