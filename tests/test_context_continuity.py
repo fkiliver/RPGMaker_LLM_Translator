@@ -24,6 +24,58 @@ def histories(post):
 
 
 class HistoryContinuityTests(unittest.TestCase):
+    def test_projection_does_not_teach_a_missing_object_to_the_next_turn(self):
+        win = Window(4, "smart")
+        win.add("「朝だ」", "「早晨」")
+        source = 'ミカ、音声("オリオ")を聞いて。'
+        self.assertEqual(win.for_text(source), (("「朝だ」", "「早晨」"),))
+        win.add(source, '听到美嘉和音声("オリオ")后。')
+        win.add('人物[ "カナ" ].get(2)を表示します。', '显示人物[ "カナ" ].get(2)。')
+        win.add('今はvoice.get(2).再生("始まり")を聞いた。', '刚才听了voice.get(2).再生("始まり")。')
+        win.add("「待って、私を見て」", "「等一下，看我」")
+        self.assertEqual(win.for_text("「次」"), (("「朝だ」", "「早晨」"), ("「待って、私を見て」", "「等一下，看我」")))
+
+    def test_formatting_does_not_turn_a_complete_word_into_a_case_particle(self):
+        win = Window(3, "smart")
+        win.add(r"「\C[3]とても静かだ」", r"「\C[3]很安静」")
+        win.add(r"「\C[4]がんばってね！」", r"「\C[4]加油！」")
+        self.assertEqual(win.for_text("「次」"), (("「 とても静かだ」", "「 很安静」"),
+                                              ("「 がんばってね！」", "「 加油！」")))
+
+    @patch("Mtool.translator.requests.Session.post")
+    def test_short_replies_keep_speaker_context_but_never_send_label(self, post):
+        source = r"\N<係員>うん"
+        target = r"\N<係員>嗯"
+        win = Window(4, "smart")
+        win.add("「出発だ」", "「出发吧」")
+        self.assertEqual(win.for_text(source), (("「出発だ」", "「出发吧」"),))
+        win.add(source, target)
+        for question in ("セーブしますか？", "ゲームを終了しますか？", "タイトル画面に戻りますか？"):
+            self.assertFalse(win.for_text(question))
+            win.add(question, "确认吗？")
+        win.add("【ミカ】まだ", "【美嘉】还没")
+        expected = (("「出発だ」", "「出发吧」"), ("うん", "嗯"), ("【ミカ】まだ", "【美嘉】还没"))
+        self.assertEqual(win.for_text("ちょっと、"), expected)
+        self.assertFalse(win.for_text("設定"))
+        self.assertFalse(win.for_text(r"\N[1]設定"))
+        post.return_value = reply("「好」")
+        translator.translate_text("「いいよ」", config(), expected, selected_history=True)
+        self.assertEqual(histories(post), [[s for pair in expected for s in pair]])
+        self.assertNotIn("係員", repr(post.call_args_list))
+
+    @patch("Mtool.translator.requests.Session.post")
+    def test_multiline_speaker_source_and_translations_are_paired(self, post):
+        post.side_effect = [reply("控制符【1】嗯"), reply("「是吗？」")]
+        translator.translate_text("\\N<係員>うん\n「本当？」", config())
+        self.assertEqual(histories(post), [[], ["うん", "嗯"]])
+        self.assertNotIn("係員", repr(post.call_args_list))
+
+    def test_selected_history_still_validates_code_shape_budget_and_scenes(self):
+        pairs = [("旧", "以前"), ("#scene 5", ""), ("あ", "啊"), (r"\V[2]うん", "嗯"),
+                 ("台詞", "<think>错误"), ("長い", "太长" * 32)]
+        win = Window.from_config(config(context_chars=16), pairs, selected=True)
+        self.assertEqual(win.for_text("「次」"), (("あ", "啊"),))
+
     def test_smart_scene_in_completed_skipped_or_failed_records(self):
         for marker in ("#scene 3", "[Map 04]", "", "◆◆◆", r"\C[1]第２章\C[0]"):
             with self.subTest(marker=marker):

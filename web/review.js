@@ -8,7 +8,8 @@ const Review = (() => {
   const breaks = /\r\n|\n|\r/;
   const labels = {
     control:'控制符变化', lines:'换行变化', path:'资源路径变化', invalid:'异常输出',
-    kana:'残留假名', term:'术语未命中'
+    kana:'残留假名', term:'术语未命中', number:'数字或百分比变化',
+    quotes:'对白引号变化', address:'句首称呼需核对', width:'超出参考行宽'
   };
   const hard = new Set(['control','lines','path','invalid']);
   const ready = (s,t) => Boolean(t?.trim() && s !== t);
@@ -37,7 +38,7 @@ const Review = (() => {
     return [...issues];
   }
 
-  function checker(dict) {
+  function checker(dict,limit=0) {
     const lookup = syntax.dictionary(dict);
     return (source,target,confirmed=false) => {
       const left = syntax.scan(source);
@@ -52,7 +53,12 @@ const Review = (() => {
       if (state !== 'skip' && kana.test(right.plain.split(breaks).filter(s => !resource.test(s.trim())).join('')))
         flags.push('kana');
       const term=state==='skip' ? null : syntax.missed(left,right,lookup);
+      if (state !== 'skip' && !identical && syntax.numbersChanged(left,right)) flags.push('number');
+      if (state !== 'skip' && !identical && syntax.quotesChanged(left,right)) flags.push('quotes');
+      if (!term && state !== 'skip' && !identical && syntax.addressMoved(left,right,lookup)) flags.push('address');
       const item = {state,flags,term};
+      const width=state==='skip'?'':syntax.widthWarning(right,limit);
+      if (width) { flags.push('width'); item.width=width; }
       if (identical) item.identical = true;
       if (term) {
         flags.push('term');
@@ -60,6 +66,18 @@ const Review = (() => {
       }
       return item;
     };
+  }
+
+  // A one-off retry may send a visible name as a normal glossary hint. Do
+  // not weaken its lock elsewhere in the sentence, or in the saved glossary.
+  function addressOverride(source,dict) {
+    const left=syntax.scan(source);
+    if (left.broken || breaks.test(source)) return null;
+    const lookup=syntax.dictionary(dict), term=syntax.addressTerm(left.plain,lookup);
+    if (!term?.[2] || lookup(left).filter(hit=>hit[0]===term[0]).length!==1) return null;
+    const [name,target]=term;
+    const note=dict[name][1];
+    return {name,dict:{...dict,[name]:[target,note || '人名']}};
   }
 
   // Browsers normalize line endings in textareas. Restore each original separator individually.
@@ -86,6 +104,72 @@ const Review = (() => {
       }
     }
     return {entries,existing,conflict,missing,blocked,skipped};
+  }
+
+  // MTool can export both a whole dialogue box and individual lines from it. Only
+  // use complete, literally matching lines. A second translation vetoes reuse.
+  function* fragmentPlan(data, dict={}, identical=new Set(), limit=0) {
+    const rows=Object.entries(data), pending=new Map(), check=checker(dict,limit);
+    let scanned=0;
+    for (const [source,text] of rows) {
+      if (++scanned%256===0) yield scanned;
+      if (breaks.test(source) || ready(source,text) || (source===text && identical.has(source)) || !needs(source)) continue;
+      pending.set(source,{source,before:text,count:0});
+    }
+    function spansLines(parsed) {
+      let template=false;
+      for (const token of parsed.controls) {
+        if (token==='`') template=!template;
+        if (breaks.test(token) && (template || !/^(?:\r\n?|\n)$/.test(token))) return true;
+      }
+      return false;
+    }
+    const waiting=new Set();
+    for (const [index,[source,text]] of rows.entries()) {
+      if (++scanned%256===0) yield scanned;
+      if (!breaks.test(source)) continue;
+      const lines=source.split(breaks);
+      if (!lines.some(line=>pending.has(line))) continue;
+      const left=syntax.scan(source);
+      if (!ready(source,text)) {
+        if (source===text && identical.has(source) || left.broken || spansLines(left)) continue;
+        for (const line of lines) if (pending.has(line)) waiting.add(line);
+        continue;
+      }
+      const translated=text.split(breaks), right=syntax.scan(text,left);
+      const invalid=structure(source,text,left,right).length || spansLines(left) || spansLines(right);
+      for (const [i,line] of lines.entries()) {
+        const item=pending.get(line);
+        if (!item) continue;
+        const target=translated[i];
+        if (invalid || !ready(line,target) || check(line,target).flags.length) {
+          item.blocked=true;
+          continue;
+        }
+        if (!item.count) {
+          item.after=target;
+          item.row=index+1;
+          item.line=i+1;
+        } else if (target!==item.after) item.conflict=true;
+        item.count++;
+      }
+    }
+    const entries=[], deferred=[];
+    let conflict=0, blocked=0, missing=0;
+    for (const item of pending.values()) {
+      if (item.conflict) conflict++;
+      else if (item.blocked) blocked++;
+      else if (waiting.has(item.source)) deferred.push(item.source);
+      else if (!item.count) missing++;
+      else entries.push(item);
+    }
+    return {entries,conflict,blocked,missing,deferred};
+  }
+  function fragments(...args) {
+    const scan=fragmentPlan(...args);
+    let step;
+    do { step=scan.next(); } while (!step.done);
+    return step.value;
   }
   // A manual edit made after reuse must win, including when the user undoes the import.
   function apply(data,entries,undo=false) {
@@ -118,6 +202,6 @@ const Review = (() => {
     }
     return {data,identical};
   }
-  return {labels,checker,structure,unsafe,ready,needs,restoreLines,memory,apply,progress,openProgress};
+  return {labels,checker,structure,unsafe,ready,needs,restoreLines,addressOverride,memory,fragmentPlan,fragments,apply,progress,openProgress};
 })();
 if (typeof module !== 'undefined') module.exports = Review;

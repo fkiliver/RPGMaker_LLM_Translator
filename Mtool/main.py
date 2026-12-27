@@ -137,7 +137,7 @@ def _batches(rows, indices, size, smart=False):
         yield batch
 
 
-def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None, on_error=None):
+def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None, on_error=None, *, deferred=()):
     """Keep at most one batch per worker in flight. Only this thread commits results."""
     total = len(rows.sources)
     workers = config["max_workers"]
@@ -160,7 +160,9 @@ def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None
                 cursors[lane] = i
         else:
             lane = i // width
-        if rows.done(i):
+        # A deferred single line is still pending in every checkpoint. Only
+        # omit it from this run's queue, without changing row indices or history.
+        if rows.done(i) or source in deferred:
             continue
         if needs_translation(source):
             todo[lane].append(i)
@@ -168,10 +170,12 @@ def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None
             rows.record(i, source)
             dirty += 1
 
-    completed = total - sum(map(len, todo))
+    # Deferred rows still appear in checkpoints, but are outside this run's progress.
+    active = total - len(deferred)
+    completed = active - sum(map(len, todo))
     failures = 0
     if on_progress:
-        on_progress(completed, total, failures)
+        on_progress(completed, active, failures)
     streams = [_batches(rows, indices, config["batch_size"], smart) for indices in todo]
     pending = {}
     request_no = 0
@@ -221,7 +225,7 @@ def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None
                         dirty = 0
                         rows.save()
                     if on_progress:
-                        on_progress(completed, total, failures)
+                        on_progress(completed, active, failures)
                     submit(lane)
         finally:
             if dirty:

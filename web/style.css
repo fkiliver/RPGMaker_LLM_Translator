@@ -88,12 +88,13 @@ dialog p{font-size:13px;margin:0 0 14px}
 .lookup label{flex:1;margin:0}
 .lookup button{min-height:42px;flex:none;padding-inline:11px}
 #protocolNote{color:var(--lilac)}
-#termsPanel .group{margin-bottom:14px}
+#termsPanel .group{margin-bottom:14px;flex-wrap:wrap}
 [hidden]{display:none!important}
 #notice.success,#memoryNote{color:#a3f2e3;background:#193134;border:1px solid #285154}
 #memoryNote{font-size:14px;padding:9px 18px;flex-wrap:wrap;border-radius:12px;margin:0 0 16px}
 #memoryNote button,#report{padding:4px;color:var(--mint);font-size:13px}
 #project .group,#quality,#quality .group{flex-wrap:wrap}
+#widthNote{margin:0;padding:0 23px 12px;color:var(--muted);font-size:13px}
 #project>div{min-width:0}
 #project p{font-size:13px}
 #quality{padding:12px 23px;background:#171827;border-bottom:1px solid var(--line)}
@@ -120,6 +121,12 @@ dialog .foot{margin:16px 0 0;flex-wrap:wrap}
 #candidates label{display:grid;grid-template-columns:18px 1fr 1fr;align-items:center;gap:14px;margin:0;padding:11px 6px;border-top:1px solid var(--line);cursor:pointer;white-space:pre-wrap}
 #candidates input{margin:0;accent-color:var(--lilac);width:16px;height:16px}
 #candidates span:last-child{color:var(--mint)}
+#candidates small{display:block;margin-top:4px;color:var(--muted);font-size:12px}
+#reuseLines{padding:5px;color:var(--lilac);font-size:13px}
+#firstPass{padding:14px 16px;margin:12px 0;border-radius:12px;border:1px solid #474066;background:#25223c}
+#firstPass b{color:var(--lilac);font-size:14px}
+#firstPass p{margin:6px 0 10px;overflow-wrap:anywhere}
+#firstPass button{font-size:13px;padding:8px 12px}
 dialog .pager{font-size:13px;color:var(--muted);margin:8px 0}
 .pager button{padding:4px 13px}
 #redoSource,#redoBefore{margin:5px 0 15px;max-height:16dvh;overflow:auto;white-space:pre-wrap}
@@ -134,7 +141,8 @@ dialog .pager{font-size:13px;color:var(--muted);margin:8px 0}
   #quality [data-filter]{padding:5px 8px;font-size:12px}
   #quality b{font-size:13px}
   #tools{width:100%}
-  #tools input{flex:1}
+  #tools input{flex:1 1 100%}
+  #widthNote{padding:0 15px 12px}
   #tools select{width:auto;max-width:47%}
   .columns{grid-template-columns:25px minmax(0,1fr) 45px}
   .translation{grid-column:2/-1}
@@ -177,3 +185,4 @@ dialog .pager{font-size:13px;color:var(--muted);margin:8px 0}
 #historyChoices label:hover{background:#ffffff06}
 #historyPanel{margin-bottom:6px}
 #redoSource,#redoBefore{overflow-wrap:anywhere}
+#addressOption{padding:10px 12px;background:#25223c;border-radius:10px;overflow-wrap:anywhere;margin:10px 0}

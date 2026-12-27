@@ -8,12 +8,12 @@ import requests
 
 if __package__:
     from . import responses_api
-    from .game_text import BREAK, MARKER, RESOURCE, needs_translation, tokens, signature
+    from .game_text import BREAK, MARKER, RESOURCE, needs_translation, tokens, signature, restore_quotes
     from .glossary import Protection
     from .context import Window
 else:
     import responses_api
-    from game_text import BREAK, MARKER, RESOURCE, needs_translation, tokens, signature
+    from game_text import BREAK, MARKER, RESOURCE, needs_translation, tokens, signature, restore_quotes
     from glossary import Protection
     from context import Window
 
@@ -114,7 +114,7 @@ def _parse_reply(response, max_tokens):
 
 
 def _validate(original, translation):
-    text = translation.strip()
+    text = restore_quotes(original, translation.strip())
     if text.endswith("。") and not original.rstrip().endswith("。"):
         text = text[:-1]
     if text.endswith("。」") and not original.rstrip().endswith("。」"):
@@ -180,8 +180,9 @@ def _request(lines, config, history, api_idx, cancelled, hints=()):
         time.sleep(min(0.5 * 2**attempt, 4))
 
 
-def translate_text(text, config, history=(), api_idx=0, cancelled=lambda: False):
-    return _translate_record(text, config, Window.from_config(config, history), api_idx, cancelled)
+def translate_text(text, config, history=(), api_idx=0, cancelled=lambda: False, *, selected_history=False):
+    window = Window.from_config(config, history, selected=selected_history)
+    return _translate_record(text, config, window, api_idx, cancelled)
 
 
 def _translate_record(text, config, context, api_idx, cancelled):

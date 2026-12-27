@@ -2,9 +2,11 @@
 
 在本机翻译 RPG Maker 游戏的日文文本。工作台可以试译、批量翻译和校对 MTool 文本，也能为 Translator++ 提供本地翻译服务。
 
-**[下载 v0.6.1 工作台 · Windows x64](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.6.1/RPGMaker-Workbench-v0.6.1-win-x64.exe)** · [版本说明与校验文件](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/tag/v0.6.1) · [图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki) · [常见问题](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/常见问题)
+**[下载 v0.7.0 工作台 · Windows x64](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.7.0/RPGMaker-Workbench-v0.7.0-win-x64.exe)** · [版本说明与校验文件](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/tag/v0.7.0) · [图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki) · [常见问题](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/常见问题)
 
-**v0.6.1 修复**　工作台和 MTool 命令行会保护带日文参数的控制符，避免模型把姓名框内容翻译掉。因控制符不匹配而留空的条目可以直接重试。
+**v0.7.0**　[从对白整理专名](#从对白整理专名)时可以核对同一角色的不同译名。MTool 同时导出整段和单行时，可先译整段，再[逐行复用](#复用整段中的单行)。
+
+想先离线试用？点 **打开示例 → 复用分行**，或用[校对样例](docs/examples/review.json)练习[检查译文](#检查译文)。这两步都不需要模型。
 
 快速导航　[复用旧译](#游戏更新后复用旧译)、[专名锁定与可选上文](#试用专名与上文)、[保存进度与单句校对](#保存进度与导出)。反引号中的对白可以翻译，嵌套调用会按原样还原。
 
@@ -15,9 +17,9 @@ Windows 用户双击工作台 EXE 即可打开浏览器，无需安装 Python。
 | 手上的文件或工具 | 推荐入口 | 结果保存位置 |
 | --- | --- | --- |
 | MTool 导出的 `ManualTransFile.json` | [本地工作台](#本地工作台) · [导出和加载教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/MTool部署流程) | 浏览器下载新的 JSON，保留源文件 |
-| 多份 JSON 或 Translator++ 导出的 CSV | [下载 main.exe](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.6.1/main.exe) · [命令行配置](#mtool-命令行) | 先备份，再定期写回任务文件 |
+| 多份 JSON 或 Translator++ 导出的 CSV | [下载 main.exe](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.7.0/main.exe) · [命令行配置](#mtool-命令行) | 先备份，再定期写回任务文件 |
 | Translator++ 工程 | [插件设置](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/Translator--部署流程) · [按路径排除和回注](Translator++/README.md) | 在 Translator++ 中校对并回注 |
-| macOS、Linux 或需要直接加载 GGUF | [下载源码包](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.6.1/RPGMaker_LLM_Translator-v0.6.1.zip) · [手动启动](#手动启动) | 工作台使用 HTTP，独立的 [Translator++ 后端](Translator++/README.md#可选的-gguf-模式) 可加载 GGUF |
+| macOS、Linux 或需要直接加载 GGUF | [下载源码包](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.7.0/RPGMaker_LLM_Translator-v0.7.0.zip) · [手动启动](#手动启动) | 工作台使用 HTTP，独立的 [Translator++ 后端](Translator++/README.md#可选的-gguf-模式) 可加载 GGUF |
 
 两份 Windows EXE 均未做代码签名。可用发布页的 `SHA256SUMS.txt` 核对下载文件。若要在 Unity 游戏中直接翻译对白，请看 [SakuraTranslator](https://github.com/fkiliver/SakuraTranslator)。
 
@@ -33,6 +35,40 @@ Windows 用户双击工作台 EXE 即可打开浏览器，无需安装 Python。
 5. 在 **文本预览** 中搜索和校对译文。点 **导出 JSON**，将下载的 `ManualTransFile.translated.json` 导回 MTool。建议先在游戏副本上检查人名、换行和技能描述。
 
 **工作台不会改写导入文件。** 服务只在内存中保留最近一个批量任务。服务仍在运行时可以刷新页面找回任务结果。刷新、换文件或退出前，请先保存手工修改。设置、术语和模型密钥不会自动恢复。
+
+### 从对白整理专名
+
+1. **打开示例 → 术语表 → 从当前文本提取专名**。这里会显示可见的说话人和在多条原文中出现的片假名。它们可能是道具、地名或普通词，请结合例句挑选。姓名框参数、脚本和资源路径不作为人名来源。
+2. 示例中的「ミカ」有「美嘉」「米卡」两个译名。选中一个或手动填写，再点 **加入词表 → 应用设置**。仅添加勾选项，保留已有词条。扫描在浏览器内完成，无需请求模型。
+3. 名字有歧义时先试普通提示。勾选 **锁定** 可以固定写法。若「句首称呼需核对」提示人名可能错位，点 **重译**。对单次出现的锁定称呼，可让模型仅在本句看到这个原名与译名提示，核对后再采用。词表中的锁定保持不变。
+
+![从同一个人的两种译名中挑选词条](docs/term-review.png)
+
+**合并另一份词表**　想沿用系列前作或 SakuraTranslator 的词表时，点 **合并词表** 选择 JSON。默认只勾选新词。译名、备注或锁定状态不同都会列为冲突，需逐项勾选才会替换。全半角原名只有一种对应关系时沿用当前写法，有多种对应时会跳过并列出。筛选和翻页会保留勾选。确认后点 **应用设置**，需要留档时另行 **导出词表**。原来的 **导入词表** 仍用于整表替换。
+
+先备份自己的词表。导入[示例词表](docs/examples/story-terms.json)，再合并[补充词表](docs/examples/extra-terms.json)。默认只新增「ルナ」「薬草」，保留「ミカ → 美嘉」的锁定。展开跳过的条目可查看「ｼﾛ / シロ」这组相互冲突的写法。
+
+![合并词表时默认只选两条新增词，保留当前译名美嘉](docs/term-merge.png)
+
+### 复用整段中的单行
+
+MTool 有时同时导出一整段和其中的每一行。点 **打开示例 → 复用分行**，查看「橋の向こうだよ。」在整段中的出处。要尝试先翻译整段，请导入[待译分行示例](docs/examples/line-reuse.json)。
+
+![从第 7 条对白的第 2 行复用译文，确认后才填入单行](docs/line-reuse.png)
+
+- **整段已有译文**　按原文逐行精确匹配。查看出处和译文，核对代词、语序与省略后再勾选。冲突、格式损坏、跨行脚本或可疑分行会排除。操作后可撤销最近一次复用。
+- **整段也待译**　设置模型后点 **开始翻译其余 … 条**，这一次会暂缓重复单行，先翻译包含它们的记录和其他待译项。完成后再勾选分行。未采用的仍可点 **开始翻译** 正常处理。保存进度不会把暂缓项标成已译。
+
+待译分行示例有一条两行对白、两条重复单行、一条独立短句和一条已有译文。正常启动的范围不变。「先译整段」只调整处理顺序和范围，同一条内的换行仍由原策略处理。请求次数也取决于批量设置和重试。参见 [LinguaGacha 对 MTool 重复分行的说明](https://github.com/neavo/LinguaGacha/wiki/MToolOptimizer)。
+
+### 检查译文
+
+导入[示例词表](docs/examples/story-terms.json)并点 **应用设置**，再导入[十条校对样例](docs/examples/review.json)。把参考行宽设为 12 字。第 5 条的「打八折」可按语义保留，第 8 条则要把姓名框参数改回原文，保留 `\N<係員>嗯`。
+
+- **数字或百分比变化** 按行比较数量，忽略全半角、千分位以及代码内的数字。把「20% 优惠」译成「打八折」也会得到提示，可人工保留。
+- **对白引号变化** 和 **句首称呼需核对** 可以单独筛选。模型把单行最外层的「」或『』改成双引号或只保留一端时，会尝试恢复。多层引语和手工译文留给校对者处理。
+- **行宽不限** 默认关闭检查。设定每行参考字数后，选 **超出参考行宽** 查看最长行。按两个半角约一字估算，忽略动态变量与字号，不会自动拆行。实际能否放进对话框仍需结合字体和窗宽判断。
+- **智能剧情** 保留姓名框标记的「うん」等短答，只带入可见正文及译文，跳过常见存读档确认框。实际空行和明确的章节标记用于分隔场景，调用参数里的换行不切场。`音声("オリオ")`、嵌套函数和反引号插值按原样保护，普通的 `装備(武器)` 仍参与翻译。
 
 ### 游戏更新后复用旧译
 
@@ -102,7 +138,7 @@ python3 -m venv .venv
 
 工作台默认使用 Chat Completions。上游支持 [Responses](https://developers.openai.com/api/docs/guides/migrate-to-responses) 时，可切换协议并核对 `/v1/responses`。两者均为非流式。Responses 请求设置 `store=false`，只携带本地选择的上下文，不发送温度、Top P 和频率惩罚。输出上限包含推理用量。未完成、工具调用、拒绝和含思考标签的响应会被拦截。远程服务实际如何处理数据请核对其说明。
 
-展开 **与 SakuraTranslator 共用模型预设**，可与 [SakuraTranslator v0.5.1 离线助手](https://github.com/fkiliver/SakuraTranslator/releases/tag/v0.5.1) 互导 `model-profile.json`。文件只保存标准接口地址、协议、模型 ID 和模板。导入前核对服务地址，导入后按需重新填入密钥并点 **应用设置**。自定义网关路径或带查询参数的地址需手填。
+展开 **与 SakuraTranslator 共用模型预设**，可与 [SakuraTranslator v0.6.0 离线助手](https://github.com/fkiliver/SakuraTranslator/releases/tag/v0.6.0) 互导 `model-profile.json`。文件只保存标准接口地址、协议、模型 ID 和模板。导入前核对服务地址，导入后按需重新填入密钥并点 **应用设置**。自定义网关路径或带查询参数的地址需手填。
 
 | 模型 | MTool 的 `model_type` / `model_version` | Translator++ 的 `LLM_PROMPT` |
 | --- | --- | --- |
@@ -152,7 +188,7 @@ python3 -m venv .venv
 
 ### 从旧版迁移
 
-从 v0.6.0 或更早版本升级时，先导出译文和词表，关闭旧服务，再启动新版。备份旧词表后，可移除仅为原样保留控制符而添加的临时词条。普通 MTool JSON 可以继续使用。已有的错误译文请在工作台单独重译或手工校对。
+从 v0.6.1 或更早版本升级时，先导出译文和词表，关闭旧服务，再启动新版。备份旧词表后，可移除仅为原样保留控制符而添加的临时词条。普通 MTool JSON 可以继续使用。已有的错误译文请在工作台单独重译或手工校对。
 
 工作台的 `*.progress.json` 用于恢复校对进度，回注游戏时使用 `*.translated.json`。历史条数默认是 0，需要连贯对白时可先试 3 句智能剧情。
 
@@ -171,6 +207,6 @@ python -m pip install -r requirements.txt pyinstaller
 
 ## 验证与参考
 
-在仓库根目录运行 `python -m pip install -r tests/requirements.txt`，再运行 `python -X utf8 -m unittest discover -s tests -v`。用 `node --test tests/review.test.js tests/model-profile.test.js` 检查复用、校对和连接预设。测试使用模拟模型及本机回环服务，覆盖接口、控制符、保存恢复、停止任务与 Translator++ 子进程。真实模型的译文质量和具体游戏的显示效果仍需实机检查。
+在仓库根目录运行 `python -m pip install -r tests/requirements.txt`，再运行 `python -X utf8 -m unittest discover -s tests -v`。用 `node --test tests/review.test.js tests/quality.test.js tests/model-profile.test.js` 检查复用、校对、专名提取和连接预设。测试使用模拟模型及本机回环服务，覆盖接口、控制符、保存恢复、停止任务与 Translator++ 子进程。真实模型的译文质量和具体游戏的显示效果仍需实机检查。
 
 多行处理的背景见 [换行与上下文讨论](https://github.com/fkiliver/RPGMaker_LLM_Translator/issues/26)。游戏更新后复用旧译的流程可参考 [LinguaGacha FAQ](https://github.com/neavo/LinguaGacha/wiki/FAQ)。多种上游协议的社区实践见 [GalTransl 8.6.2](https://github.com/GalTransl/GalTransl/releases/tag/8.6.2)。

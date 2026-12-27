@@ -13,6 +13,12 @@ _SCENE = re.compile(
     r"(?:第[0-9０-９一二三四五六七八九十百]+[章幕話節]|序章|終章|プロローグ|エピローグ)(?:$|[\s:：・　])|"
     r"[-=─━—*＊◆◇■□※]{3,}$)", re.I)
 _DIALOGUE = re.compile(r"[「『“]|[。！？!?…」』”]$|^[^:：\n]{1,16}[:：].+")
+_SPEAKER = re.compile(r"[\\\x1b¥￥](?:N|Name)<[^<>\r\n]{1,64}>", re.I)
+# A masked object may leave を at the beginning, or after an internal gap.
+# Other particles can start normal words such as とても and がんばって.
+_MISSING_ARGUMENT = re.compile(r"(?:^|\s)を|[「『、，,]\s+[がにへと](?=[\u4e00-\u9fffァ-ヺ])")
+_MENU = re.compile(r"(?:(?:(?:ゲーム|データ)を)?(?:セーブ|ロード|終了|上書き)しますか|"
+                   r"タイトル(?:画面)?に戻りますか)[?？]?")
 _INVALID = re.compile(r"</?think>|\0|控制符【\d+】|⟦[SM]\d+⟧", re.I)
 
 
@@ -30,6 +36,7 @@ def _project(text, reference=()):
     """
     rows, shape, parts = [], [], []
     start = cursor = 0
+    speaker = False
     valid = not _INVALID.search(text)
 
     def finish(end):
@@ -37,7 +44,7 @@ def _project(text, reference=()):
         clean = visible.strip()
         raw = text[start:end].strip()
         scene = not raw or "\f" in visible or bool(_SCENE.match(raw) or _SCENE.match(clean))
-        rows.append((clean, scene))
+        rows.append((clean, scene, speaker))
         parts.clear()
 
     for token in tokens(text, reference):
@@ -46,8 +53,12 @@ def _project(text, reference=()):
             finish(token.start)
             shape.append("\n")
             start = token.end
+            speaker = False
         else:
-            shape.append(text[token.start:token.end])
+            value = text[token.start:token.end]
+            if not speaker and _SPEAKER.fullmatch(value) and not "".join(parts).strip():
+                speaker = True
+            shape.append(value)
             parts.append(" ")
             if token.kind == "broken":
                 valid = False
@@ -57,16 +68,24 @@ def _project(text, reference=()):
     return rows, shape if valid else None
 
 
-def _story(line):
-    return bool(JAPANESE.search(line) and
-                (_DIALOGUE.search(line) or (len(line) >= 10 and re.search(r"[ぁ-ゖ]", line))))
+def _story(line, speaker):
+    if not JAPANESE.search(line):
+        return False
+    # A name box marks even a two-character reply as dialogue. Only the presence
+    # of the tag matters, so no game parameter reaches a later model request.
+    if speaker:
+        return True
+    if _MENU.fullmatch(line):
+        return False
+    return bool(_DIALOGUE.search(line) or re.match(r"^【[^】]{1,24}】\s*\S", line) or
+                (len(line) >= 10 or line.endswith("、")) and re.search(r"[ぁ-ゖ]", line))
 
 
 def story(text):
-    for line, scene in _project(text)[0]:
+    for line, scene, speaker in _project(text)[0]:
         if scene:
             break
-        if _story(line):
+        if _story(line, speaker):
             return True
     return False
 
@@ -84,11 +103,11 @@ class Window:
         return self._pairs.items()
 
     @classmethod
-    def from_config(cls, config, history=()):
+    def from_config(cls, config, history=(), *, selected=False):
         window = cls(config["context_size"], config["context_mode"], config["context_chars"])
         if window.size:
             for source, target in history:
-                window.add(source, target)
+                window.add(source, target, selected=selected)
         return window
 
     def copy(self):
@@ -96,7 +115,7 @@ class Window:
         window._pairs = self._pairs.copy()
         return window
 
-    def add(self, source, target):
+    def add(self, source, target, *, selected=False):
         if not self.size:
             return
         complete = isinstance(target, str) and bool(target.strip()) and source != target
@@ -105,16 +124,23 @@ class Window:
         src, shape = _project(source)
         complete = complete and shape is not None
         if complete:
-            reference = [s for s in shape if s != "\n"] if "`" in source else ()
+            reference = [s for s in shape if s != "\n"]
             dst, other = _project(target, reference)
-            complete = shape == other and all(bool(a) == bool(b) for (a, _), (b, _) in zip(src, dst))
+            complete = shape == other and all(bool(a[0]) == bool(b[0]) for a, b in zip(src, dst))
 
-        for i, (a, scene) in enumerate(src):
+        # The workbench preview already removed markup, including speaker labels.
+        # A selected plain pair still has to pass all shape, scene and budget checks.
+        approved = selected and shape == [] and len(src) == 1
+        for i, (a, scene, speaker) in enumerate(src):
             # Even a skipped or failed record can contain the start of a new scene.
             if self.smart and scene:
                 self._pairs.clear()
                 continue
-            if not complete or not JAPANESE.search(a) or self.smart and not _story(a):
+            if not complete or not JAPANESE.search(a) or self.smart and not approved and not _story(a, speaker):
+                continue
+            # Removing an inline call can leave a bare case particle after a pause.
+            # Translate the line normally, but don't teach this fragment to the next turn.
+            if self.smart and shape and _MISSING_ARGUMENT.search(a):
                 continue
             b = dst[i][0]
             if a == b or len(a) + len(b) > self.chars:
@@ -128,10 +154,10 @@ class Window:
         if not self._pairs:
             return ()
         current = set()
-        for line, scene in _project(text)[0]:
+        for line, scene, speaker in _project(text)[0]:
             if self.smart and scene:
                 break
-            if not self.smart or _story(line):
+            if not self.smart or _story(line, speaker):
                 current.add(line)
         if not current:
             return ()
