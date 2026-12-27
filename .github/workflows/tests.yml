@@ -53,7 +53,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: fkiliver/SakuraTranslator
-          ref: f7f64cc8d90ff3f58dd84b20112e52ed25421b07 # v0.10.0-preview.1 Unity core
+          ref: da174f07228c8cdb885b324cabe497d6c500fe9a # v0.10.0-preview.1 Unity core
           path: SakuraTranslator
           persist-credentials: false
       - uses: actions/setup-python@v7
