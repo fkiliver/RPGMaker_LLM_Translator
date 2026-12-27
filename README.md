@@ -1,8 +1,12 @@
 # RPGMaker LLM Translator
 
-在本机翻译 RPG Maker 游戏的日文文本。工作台可以试译、批量翻译和校对 MTool 文本，也能为 Translator++ 提供本地翻译服务。
+翻译 RPG Maker 游戏中的日文对白，支持导入与校对 MTool 文本、在本机批量翻译，以及为 Translator++ 提供本地服务。
 
 **[下载 v0.7.0 工作台 · Windows x64](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.7.0/RPGMaker-Workbench-v0.7.0-win-x64.exe)** · [版本说明与校验文件](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/tag/v0.7.0) · [图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki) · [常见问题](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/常见问题)
+
+> **开发预览 v0.8.0-preview.1**　从 **选择游戏目录** 或 **扫描游戏库** 开始，自动查找 MTool 文件，或从 MV / MZ 提取文本并导出补丁。进入 **模型接口** 可测试连接、调整采样参数、保存共用默认值。上方 v0.7.0 是已发布版本，预览功能见 [游戏接入指南](docs/game-setup.md)。
+
+![游戏目录与译文来源选择](docs/game-setup.png)
 
 **v0.7.0**　[从对白整理专名](#从对白整理专名)时可以核对同一角色的不同译名。MTool 同时导出整段和单行时，可先译整段，再[逐行复用](#复用整段中的单行)。
 
@@ -10,7 +14,7 @@
 
 快速导航　[复用旧译](#游戏更新后复用旧译)、[专名锁定与可选上文](#试用专名与上文)、[保存进度与单句校对](#保存进度与导出)。反引号中的对白可以翻译，嵌套调用会按原样还原。
 
-Windows 用户双击工作台 EXE 即可打开浏览器，无需安装 Python。点 **打开示例** 就能预览、编辑和导出。实际翻译需要另备模型服务。游戏文本的提取和加载由 MTool 或 Translator++ 完成。
+Windows 用户双击工作台 EXE 即可打开浏览器，无需安装 Python。点 **打开示例** 就能预览、编辑和导出。实际翻译需要另备模型服务。v0.7.0 使用 MTool 或 Translator++ 提取和加载文本。运行预览版源码可按[启动步骤](#手动启动)操作。
 
 ![RPGMaker 翻译工作台，可选择文件、打开示例、试译或切换到 Translator++](docs/workbench.png)
 
@@ -30,11 +34,11 @@ Windows 用户双击工作台 EXE 即可打开浏览器，无需安装 Python。
    llama-server -m "Galtransl-v4-4B-2601-Q5_K_S.gguf" --alias galtransl --host 127.0.0.1 --port 8080 -c 4096
    ```
 2. 运行工作台 EXE 或 `python workbench.py`，保留启动窗口。浏览器会打开 [127.0.0.1:1510](http://127.0.0.1:1510/)。使用源码包可按[手动启动](#手动启动)操作。
-3. 点 **模型设置**。以上面的命令为例，填写 `http://127.0.0.1:8080/v1/chat/completions` 和 `galtransl`，选择 GalTransl v4，点 **应用设置**。点 **试译**，输入 `北の森に行ってみよう。`，确认收到中文译文。
+3. 点 **模型接口**（v0.7.0 为 **模型设置**）。以上面的命令为例，填写 `http://127.0.0.1:8080/v1/chat/completions` 和 `galtransl`，选择 GalTransl v4，点 **应用并返回**。点 **试译**，输入 `北の森に行ってみよう。`，确认收到中文译文。
 4. 拖入 UTF-8 编码的 MTool JSON。需要统一人名时，可在 **术语表** 中导入与 SakuraTranslator 通用的 `glossary.json`。点 **开始翻译**。中途点 **停止翻译** 后，请等待已发出的请求结束。
 5. 在 **文本预览** 中搜索和校对译文。点 **导出 JSON**，将下载的 `ManualTransFile.translated.json` 导回 MTool。建议先在游戏副本上检查人名、换行和技能描述。
 
-**工作台不会改写导入文件。** 服务只在内存中保留最近一个批量任务。服务仍在运行时可以刷新页面找回任务结果。刷新、换文件或退出前，请先保存手工修改。设置、术语和模型密钥不会自动恢复。
+**工作台不会改写导入文件。** 服务只在内存中保留最近一个批量任务。服务仍在运行时可以刷新页面找回任务结果。刷新、换文件或退出前，请先保存手工修改。只有明确保存的默认模型会在下次启动时填入。密钥、术语和任务参数需要另行设置。
 
 ### 从对白整理专名
 
@@ -84,7 +88,7 @@ MTool 有时同时导出一整段和其中的每一行。点 **打开示例 → 
 
 ### 试用专名与上文
 
-1. 在 **术语表** 导入 [示例词表](docs/examples/story-terms.json)。在 **模型设置** 选「智能剧情」，历史条数填 3。导入 [12 条剧情示例](docs/examples/story.json)。
+1. 在 **术语表** 导入 [示例词表](docs/examples/story-terms.json)。在 **模型接口** 选「智能剧情」，历史条数填 3。导入 [12 条剧情示例](docs/examples/story.json)。
 2. 点第 7 条 **重译**。只会看到星野和美嘉的两句对白，菜单、图片路径和上一场景不会带入。可以取消勾选其中一句。预览在本机完成，点击 **请求重译** 才会使用模型。第 12 条已经换章，上文应为空。
 3. 第 10 条故意对调了两个人名。校对时可改为 `星野「美嘉，来这边！」`。人名顺序只是复核提示，脚本和控制符损坏则会阻止采用候选。
 
@@ -138,7 +142,7 @@ python3 -m venv .venv
 
 工作台默认使用 Chat Completions。上游支持 [Responses](https://developers.openai.com/api/docs/guides/migrate-to-responses) 时，可切换协议并核对 `/v1/responses`。两者均为非流式。Responses 请求设置 `store=false`，只携带本地选择的上下文，不发送温度、Top P 和频率惩罚。输出上限包含推理用量。未完成、工具调用、拒绝和含思考标签的响应会被拦截。远程服务实际如何处理数据请核对其说明。
 
-展开 **与 SakuraTranslator 共用模型预设**，可与 [SakuraTranslator v0.6.0 离线助手](https://github.com/fkiliver/SakuraTranslator/releases/tag/v0.6.0) 互导 `model-profile.json`。文件只保存标准接口地址、协议、模型 ID 和模板。导入前核对服务地址，导入后按需重新填入密钥并点 **应用设置**。自定义网关路径或带查询参数的地址需手填。
+在 **模型接口** 展开 **与 SakuraTranslator 共用模型预设**，可导入或导出 `model-profile.json`。有自定义采样值时导出 v2 格式。要和 [SakuraTranslator v0.6.0](https://github.com/fkiliver/SakuraTranslator/releases/tag/v0.6.0) 共用，请将温度和 Top P 都留空以导出 v1。导入时确认服务地址，按需重新填入密钥，点 **应用并返回**。自定义网关路径或带查询参数的地址需手填。
 
 | 模型 | MTool 的 `model_type` / `model_version` | Translator++ 的 `LLM_PROMPT` |
 | --- | --- | --- |
@@ -180,11 +184,12 @@ python3 -m venv .venv
 
 - `task_list` 可列出多份文件。JSON 为原文到译文的对象，例 `{"こんにちは":"","朝だ":"天亮了","はい":null}`。CSV 需要 `Original Text` 和 `Machine translation` 两列。已有非空且不同于原文的译文会保留。
 - `max_workers` 控制并发。多个 `endpoint` 按批次轮流使用。`batch_size` 控制单次合并的相邻单行条数，两项均为 1 至 64。行数或控制符不匹配时，批次会拆开逐条重试。多行条目保留原换行符，一行失败就保留整个条目。
-- `context_size` 为之前可参考的行数，0 关闭。建议先用 3 句。`context_mode=smart` 会过滤短菜单，按章节标记划分场景，同一场景内按批次顺序翻译。旧配置默认 `all`，并发时各分段独立保留历史。`context_chars` 限制原译合计字符数，默认 1024。
+- `context_size` 为之前可参考的行数，0 关闭。建议先用 3 句。`context_mode=smart` 会过滤短菜单，按章节标记划分场景，同一场景内按批次顺序翻译。旧配置默认 `all`，并发时各分段独立保留历史。`context_chars` 限制原译合计字符数，默认 1024。 预览版的 `story` 会按同场景的说话人和词条查找较早的相关台词，仍受行数和字符预算约束。
 - 游戏文本中的反引号、嵌套变量、函数参数及常见装饰符会原样恢复。纯脚本无需模型，模板里的可见日文仍可翻译。控制符顺序或数量异常时保留原条目。
 - `max_tokens` 限制单次输出，`timeout` 单位为秒，`retries` 控制额外重试次数。
 - `save_frequency` 决定累计更新多少条后保存，收尾时也会保存。部分条目失败时退出码为 1，检查报错并重新执行即可。正常译文与原文相同时，同目录的 `.mtool-progress.json` 可避免重复请求，仅在对应文件内容匹配时生效。
-- `api_protocol` 选择 `chat_completions`（默认）或 `responses`，请同时填写对应接口的完整地址。可用 `LLM_PROTOCOL`、`LLM_ENDPOINT`、`LLM_MODEL`、`LLM_PROMPT`、`LLM_TIMEOUT`、`LLM_WORKERS`、`LLM_HISTORY`、`LLM_HISTORY_MODE`、`LLM_HISTORY_CHARS` 覆盖命令行配置。需认证时通过环境变量 `LLM_API_KEY` 提供密钥。配置文件中的 `api_key` 会被忽略。
+- `api_protocol` 选择 `chat_completions`（默认）或 `responses`，请同时填写对应接口的完整地址。可用 `LLM_PROTOCOL`、`LLM_ENDPOINT`、`LLM_MODEL`、`LLM_PROMPT`、`LLM_TIMEOUT`、`LLM_WORKERS`、`LLM_HISTORY`、`LLM_HISTORY_MODE`、`LLM_HISTORY_CHARS`、`LLM_TEMPERATURE`、`LLM_TOP_P` 覆盖命令行配置。需认证时通过环境变量 `LLM_API_KEY` 提供密钥。配置文件中的 `api_key` 会被忽略。
+- Chat Completions 可设置 `temperature`（0 到 2）和 `top_p`（0 到 1）。省略或设为 `null` 时沿用模板默认值。
 
 ### 从旧版迁移
 

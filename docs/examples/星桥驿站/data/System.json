@@ -1,0 +1,17 @@
+{
+  "gameTitle": "月の駅",
+  "terms": {
+    "commands": [
+      "戦う",
+      "逃げる",
+      "技能"
+    ],
+    "messages": {
+      "obtainItem": "%1を手に入れた！"
+    }
+  },
+  "currencyUnit": "金貨",
+  "switches": [
+    "内部用の名前"
+  ]
+}

@@ -122,7 +122,10 @@ dialog .foot{margin:16px 0 0;flex-wrap:wrap}
 #candidates input{margin:0;accent-color:var(--lilac);width:16px;height:16px}
 #candidates span:last-child{color:var(--mint)}
 #candidates small{display:block;margin-top:4px;color:var(--muted);font-size:12px}
-#reuseLines{padding:5px;color:var(--lilac);font-size:13px}
+#reuseLines,#fixNames{padding:5px;color:var(--lilac);font-size:13px}
+.banner p{text-wrap:balance}
+.columns .speakerCue{display:block;width:fit-content;max-width:100%;overflow-wrap:anywhere;border-radius:6px;background:#282341;color:var(--lilac);padding:2px 7px;margin-bottom:6px;font-size:12px}
+.columns .sceneStart{border-left:2px solid #8576b9;padding-left:6px}
 #firstPass{padding:14px 16px;margin:12px 0;border-radius:12px;border:1px solid #474066;background:#25223c}
 #firstPass b{color:var(--lilac);font-size:14px}
 #firstPass p{margin:6px 0 10px;overflow-wrap:anywhere}
@@ -186,3 +189,60 @@ dialog .pager{font-size:13px;color:var(--muted);margin:8px 0}
 #historyPanel{margin-bottom:6px}
 #redoSource,#redoBefore{overflow-wrap:anywhere}
 #addressOption{padding:10px 12px;background:#25223c;border-radius:10px;overflow-wrap:anywhere;margin:10px 0}
+
+#modelPage{padding-block:32px 60px}
+.pageTitle{margin-bottom:24px}
+.pageTitle h1{margin:8px 0 0;outline:none}
+#modelPanel{display:grid;grid-template-columns:1.14fr 1fr;gap:20px;align-items:start}
+.settingCard,.scan{padding:24px;min-width:0}
+.settingCard>.row{margin-bottom:15px;min-height:34px}
+.settingCard .text{padding:6px 10px;color:var(--lilac)}
+.settingCard p,.scan p{font-size:13px;line-height:1.65;margin:4px 0 14px}
+.settingCard .subheading{border-top:1px solid var(--line);padding-top:22px;margin-top:22px}
+.settingCard .pairs{grid-template-columns:repeat(2,minmax(0,1fr))}
+.settingCard input[readonly]{opacity:.56}
+.settingCard details{margin:12px 0 0}
+.settingCard .group,.pageTitle,.scan .row,#project .group,#hero .group{flex-wrap:wrap}
+#hero p{max-width:400px}
+#project .group{justify-content:flex-end}
+#modelProblem:not(:empty){padding:12px 16px;color:#ffc7cd;border-radius:10px;background:#3a2032;position:sticky;bottom:16px;margin-top:12px}
+.testZone{display:flex;gap:12px;align-items:center;padding:14px;border-radius:10px;background:#141623;margin:6px 0 14px}
+.testZone button,.scan button{flex:none}
+#testResult{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+#testResult.ok{color:var(--mint)}
+.scan{margin-block:18px;overflow-wrap:anywhere}
+#gameSources .row{padding:12px 0;border-top:1px solid var(--line)}
+#gameSources .row:last-child{padding-bottom:0}
+#gameSources button{color:var(--mint)}
+#detectedMemory{flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 18px;margin-bottom:16px}
+#detectedMemory label{font-size:14px;margin:0}
+#nearbyFiles{flex:1 1 180px;max-width:100%;min-width:0}
+#nearbyPreview{color:var(--mint)}
+#patch{color:var(--mint)}
+@media(max-width:920px){
+ #modelPanel{grid-template-columns:minmax(0,1fr)}
+ #project .group{justify-content:flex-start}
+ #hero .group{max-width:440px}
+}
+@media(max-width:690px){
+ #modelPage{padding-block:20px}
+ .settingCard,.scan{padding:16px}
+ .pageTitle h1{font-size:22px}
+ .pageTitle .group{gap:4px}
+ .pageTitle button{padding:9px 12px}
+ .settingCard .row,.lookup{flex-wrap:wrap}
+ .lookup label{min-width:145px}
+ #modelPanel{gap:12px}
+ #hero .group{max-width:100%}
+ #hero p{max-width:none}
+ #hero button{padding:9px 10px}
+ header nav{gap:clamp(12px,5vw,30px)}
+ header nav button{font-size:14px}
+}
+@media(max-width:405px){
+ .pageTitle{align-items:flex-start}
+ .pageTitle .tag{display:none}
+ .pageTitle h1{font-size:19px}
+ .pageTitle button{font-size:13px;padding-inline:8px}
+ .settingCard .pairs{grid-template-columns:1fr}
+}

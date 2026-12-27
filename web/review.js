@@ -87,8 +87,11 @@ const Review = (() => {
     return value.replace(/\r\n|\n|\r/g, () => lines[i++] ?? lines[0] ?? '\n');
   }
 
-  function memory(current, previous, identical=new Set()) {
+  function memory(current, previous, identical=new Set(),dict={}) {
     const entries = [];
+    // Keep longest-match precedence for ordinary terms, enforce only explicit locks.
+    const lookup = syntax.dictionary(dict);
+    const required = info => lookup(info).filter(term=>term[2]);
     let existing = 0, conflict = 0, missing = 0, blocked = 0, skipped = 0;
     for (const [s,t] of Object.entries(current)) {
       if (!needs(s)) { skipped++; continue; }
@@ -99,7 +102,8 @@ const Review = (() => {
       } else if (!ready(s,old)) missing++;
       else {
         const after = restoreLines(s,old);
-        if (unsafe(structure(s,after))) blocked++;
+        const left=syntax.scan(s), right=syntax.scan(after,left);
+        if (unsafe(structure(s,after,left,right)) || syntax.missed(left,right,required)) blocked++;
         else entries.push({source:s, before:t, after});
       }
     }
@@ -185,8 +189,13 @@ const Review = (() => {
   // Array entries cannot collide with metadata, even when a game's text is "format" or "rows".
   // Keep this document separate from the plain map loaded by MTool. No model settings are saved.
   const format = 'RPGMaker-Workbench/1';
-  function progress(data, identical) {
-    return {format, rows:Object.keys(data).map(s => [s,data[s],s === data[s] && identical.has(s)])};
+  function progress(data, identical, boundaries=[], speakers={}, sourceId=null) {
+    const doc = {format, rows:Object.keys(data).map(s => [s,data[s],s === data[s] && identical.has(s)])};
+    const marked = [...boundaries];
+    if (marked.length) doc.boundaries = marked;
+    if (Object.keys(speakers).length) doc.speakers = speakers;
+    if (sourceId) doc.source_id = sourceId;
+    return doc;
   }
   function openProgress(doc) {
     if (doc.format !== format || !Array.isArray(doc.rows)) return null;
@@ -200,7 +209,26 @@ const Review = (() => {
       data[row[0]] = row[1];
       if (row[2]) identical.add(row[0]);
     }
-    return {data,identical};
+    const result={data,identical};
+    if (doc.boundaries !== undefined) {
+      if (!Array.isArray(doc.boundaries) || doc.boundaries.length > doc.rows.length ||
+          doc.boundaries.some(s=>typeof s !== 'string' || !Object.hasOwn(data,s)))
+        throw Error('进度文件中的剧情分段与原文不一致。');
+      result.boundaries=new Set(doc.boundaries);
+    }
+    if (doc.speakers !== undefined) {
+      if (!doc.speakers || typeof doc.speakers!=='object' || Array.isArray(doc.speakers) ||
+          Object.entries(doc.speakers).some(([s,v])=>!Object.hasOwn(data,s) || typeof v!=='string' ||
+            !v || [...v].length>64 || /[\0\r\n]/.test(v)))
+        throw Error('进度文件中的说话人信息无效。');
+      result.speakers=Object.assign(Object.create(null),doc.speakers);
+    }
+    if (doc.source_id !== undefined) {
+      if (typeof doc.source_id!=='string' || !/^[a-f0-9]{64}$/.test(doc.source_id))
+        throw Error('进度文件中的游戏数据标记无效。');
+      result.source_id=doc.source_id;
+    }
+    return result;
   }
   return {labels,checker,structure,unsafe,ready,needs,restoreLines,addressOverride,memory,fragmentPlan,fragments,apply,progress,openProgress};
 })();

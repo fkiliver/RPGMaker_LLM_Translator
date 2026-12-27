@@ -110,7 +110,7 @@ class Glossary:
 
 class Protection:
     """Number opaque spans per request. Resolve only a verified sequence of placeholders."""
-    def __init__(self, source, glossary, *, protect_all=False, start=1):
+    def __init__(self, source, glossary, *, protect_all=False, start=1, keep_markers=False):
         self.source = source
         spans = list(tokens(source))
         if any(s.kind == "broken" for s in spans):
@@ -132,7 +132,9 @@ class Protection:
         for a, b, value, note in sorted(ranges):
             while f"控制符【{number}】" in reserved:
                 number += 1
-            marker = f"控制符【{number}】"
+            # On a stronger retry the input is already masked. Preserve the outer plan's
+            # unique IDs, including any that stand for literal marker-looking game text.
+            marker = value if keep_markers and MARKER.fullmatch(value) else f"控制符【{number}】"
             self.mapping[marker] = value
             self.originals[marker] = source[a:b]
             if note:

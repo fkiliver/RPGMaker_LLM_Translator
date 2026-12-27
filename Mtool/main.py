@@ -40,6 +40,8 @@ DEFAULTS = {
     "context_mode": "all",
     "context_chars": 1024,
     "max_tokens": 512,
+    "temperature": None,
+    "top_p": None,
     "timeout": 120,
     "retries": 2,
     "batch_size": 1,
@@ -56,6 +58,7 @@ def build_config(settings, use_env=True):
             ("LLM_ENDPOINT", "endpoint", str), ("LLM_MODEL", "model", str),
             ("LLM_PROTOCOL", "api_protocol", str),
             ("LLM_API_KEY", "api_key", str), ("LLM_TIMEOUT", "timeout", float),
+            ("LLM_TEMPERATURE", "temperature", float), ("LLM_TOP_P", "top_p", float),
             ("LLM_WORKERS", "max_workers", int), ("LLM_HISTORY", "context_size", int),
             ("LLM_HISTORY_MODE", "context_mode", str), ("LLM_HISTORY_CHARS", "context_chars", int),
         ):
@@ -97,12 +100,16 @@ def build_config(settings, use_env=True):
         if type(value) is not int or not minimum <= value <= maximum:
             raise ValueError(f"{name} 取值范围为 {minimum} 到 {maximum}")
     timeout = config["timeout"]
+    for key, upper in (("temperature", 2), ("top_p", 1)):
+        value = config[key]
+        if value is not None and (type(value) not in (int, float) or not 0 <= value <= upper):
+            raise ValueError(f"{key} 应为 0 到 {upper} 之间的数值")
     if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout 必须为正数")
     if str(config["dict_mode"]).lower() not in ("partial", "full"):
         raise ValueError("dict_mode 应为 Partial 或 Full")
-    if config["context_mode"] not in ("all","smart"):
-        raise ValueError("context_mode 应为 all 或 smart")
+    if config["context_mode"] not in ("all","smart","story"):
+        raise ValueError("context_mode 应为 all、smart 或 story")
     config["terms"] = Glossary.from_dict(config["dict"] if config["use_dict"] else {})
     return config
 
@@ -117,14 +124,14 @@ def load_config():
     return build_config(settings)
 
 
-def _batches(rows, indices, size, smart=False):
+def _batches(rows, indices, size, smart=False, breaks=(), speakers=()):
     batch = []
     previous_story = None
     for i in indices:
         source = rows.sources[i]
         multiline = "\r" in source or "\n" in source
-        current_story = story(source) if smart and not multiline and not boundary(source) else None
-        if batch and (multiline or i != batch[-1] + 1 or len(batch) == size or
+        current_story = (source in speakers or story(source)) if smart and not multiline and not boundary(source) else None
+        if batch and (source in breaks or multiline or i != batch[-1] + 1 or len(batch) == size or
                       smart and (current_story is None or current_story != previous_story)):
             yield batch
             batch = []
@@ -137,7 +144,8 @@ def _batches(rows, indices, size, smart=False):
         yield batch
 
 
-def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None, on_error=None, *, deferred=()):
+def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None, on_error=None, *,
+         deferred=(), boundaries=()):
     """Keep at most one batch per worker in flight. Only this thread commits results."""
     total = len(rows.sources)
     workers = config["max_workers"]
@@ -147,7 +155,8 @@ def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None
     lanes = workers if history_size else 1
     width = max(1, math.ceil(total / lanes))
     todo = [[] for _ in range(lanes)]
-    smart = history_size > 0 and config["context_mode"] == "smart"
+    smart = history_size > 0 and config["context_mode"] in ("smart", "story")
+    breaks = frozenset(boundaries)  # independent scenes must not share a request even without history
     windows = [Window.from_config(config) for _ in todo]
     cursors = [i * width for i in range(lanes)]
     lane = 0
@@ -155,7 +164,7 @@ def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None
     for i, source in enumerate(rows.sources):
         # Smart mode never cuts a conversation at an arbitrary worker partition.
         if smart:
-            if boundary(source) and i // width > lane:
+            if (source in breaks or boundary(source)) and i // width > lane:
                 lane = i // width
                 cursors[lane] = i
         else:
@@ -176,7 +185,8 @@ def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None
     failures = 0
     if on_progress:
         on_progress(completed, active, failures)
-    streams = [_batches(rows, indices, config["batch_size"], smart) for indices in todo]
+    speakers = config.get("speakers", ()) if config["context_mode"] == "story" else ()
+    streams = [_batches(rows, indices, config["batch_size"], smart, breaks, speakers) for indices in todo]
     pending = {}
     request_no = 0
 
@@ -190,7 +200,11 @@ def _run(rows, config, on_progress=None, cancelled=lambda: False, on_result=None
         window = windows[lane]
         if history_size:
             for i in range(cursors[lane], batch[0]):
+                if rows.sources[i] in breaks:
+                    window = windows[lane] = Window.from_config(config)
                 window.add(rows.sources[i], rows.targets[i] if rows.done(i) else None)
+            if rows.sources[batch[0]] in breaks:
+                window = windows[lane] = Window.from_config(config)
             cursors[lane] = batch[0]
         texts = [rows.sources[i] for i in batch]
         # Share no mutable history with a worker. Each line selects its own turn snapshot.

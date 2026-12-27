@@ -33,7 +33,7 @@ async def lifespan(app):
     state.history = int(os.getenv("LLM_HISTORY", "3"))
     state.mode = os.getenv("LLM_HISTORY_MODE", "all")
     state.chars = int(os.getenv("LLM_HISTORY_CHARS", "1024"))
-    if not 0 <= state.history <= 1000 or state.mode not in ("all", "smart") or not 16 <= state.chars <= 32768:
+    if not 0 <= state.history <= 1000 or state.mode not in ("all", "smart", "story") or not 16 <= state.chars <= 32768:
         raise ValueError("请检查 LLM_HISTORY、LLM_HISTORY_MODE、LLM_HISTORY_CHARS")
     state.workers = worker_count()
     state.terms = read_dictionary(global_dicts)
@@ -134,10 +134,10 @@ def batch_translate(body: dict, request: Request):
         raise HTTPException(415, "请使用 application/json")
     rows = _parse_batch(body)
     state = request.app.state
-    history = Window(state.history, state.mode, state.chars)
+    history = Window(state.history, state.mode, state.chars, state.terms)
     results = []
     # Requests never share history. A story turn depends on the previous translation.
-    width = 1 if state.mode == "smart" and state.history else state.workers
+    width = 1 if history.smart and state.history else state.workers
     for start in range(0, len(rows), width):
         group = rows[start:start + width]
         # Serial dialogue owns its window. Parallel workers see a frozen group snapshot.
@@ -167,7 +167,7 @@ def single_translate(text: str, request: Request):
         raise HTTPException(403, "仅接受同源或本地客户端的请求")
     state = request.app.state
     try:
-        history = Window(state.history, state.mode, state.chars)
+        history = Window(state.history, state.mode, state.chars, state.terms)
         result, _ = state.executor.submit(data_translate, state, text, history).result()
         return result
     except TranslationError as exc:

@@ -31,6 +31,7 @@ jobs:
       - name: Check workbench scripts and review rules
         run: |
           node --check web/app.js
+          node --check web/library.js
           node --check web/term-review.js
           node --test tests/review.test.js tests/model-profile.test.js tests/quality.test.js
       - name: Run offline tests

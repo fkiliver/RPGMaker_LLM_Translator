@@ -94,12 +94,21 @@ class Backend:
             raise ValueError("LLM_DICT_MODE 应为 Partial 或 Full")
         self.full_dictionary = mode == "full"
         self.max_tokens = int(os.getenv("LLM_MAX_TOKENS", "512"))
+        self.sampling = {}
+        for name, limit in (("temperature", 2), ("top_p", 1)):
+            value = os.getenv("LLM_" + name.upper())
+            if value:
+                if not 0 <= float(value) <= limit:
+                    raise ValueError(f"{name} 应为 0 到 {limit} 之间的数值")
+                self.sampling[name] = float(value)
         self.retries = int(os.getenv("LLM_RETRIES", "2"))
         if self.max_tokens < 1 or not 0 <= self.retries <= 9:
             raise ValueError("LLM_MAX_TOKENS 必须为正数，LLM_RETRIES 应为 0 到 9")
 
     def request(self, text, history, glossary):
-        return _request(self.model_name, text, history, glossary, self.max_tokens)
+        result = _request(self.model_name, text, history, glossary, self.max_tokens)
+        result.update(self.sampling)
+        return result
 
 
 class HTTPBackend(Backend):

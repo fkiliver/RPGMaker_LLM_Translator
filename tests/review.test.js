@@ -3,6 +3,28 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const review = require('../web/review.js');
 
+test('game progress round-trips local speaker cues and a data fingerprint, never a directory ticket',()=>{
+  const map={'うん':'嗯','次は？':''};
+  const saved=review.progress(map,new Set(),['うん'],{'うん':'ミカ'},'1'.repeat(64));
+  const result=review.openProgress(JSON.parse(JSON.stringify(saved)));
+  assert.equal(result.speakers['うん'],'ミカ');
+  assert.equal(result.source_id,saved.source_id);
+  assert.deepEqual([...result.boundaries],['うん']);
+  for (const bad of [{source_id:'game/path'},{speakers:{別:'x'}},{speakers:{'うん':'a\nb'}},
+                     {boundaries:['missing']},{speakers:['x']},{speakers:{'うん':3}}])
+    assert.throws(()=>review.openProgress({...saved,...bad}));
+});
+
+test('nearby and manual memory respect locks without forcing ordinary glossary hints', () => {
+  const dict={'ミカ':['美嘉','','lock'],'ミカエル':'米迦勒','駅':'驿站'};
+  const old={'ﾐｶだ':'是米卡','ミカはミカ':'美嘉','ミカ\\C[2]だ':'\\C[2]美嘉',
+    '駅だ':'是车站','ミカエルだ':'是米迦尔','ミカだ':'是美嘉'};
+  const current=Object.fromEntries(Object.keys(old).map(key=>[key,'']));
+  const plan=review.memory(current,old,new Set(),dict);
+  assert.equal(plan.blocked,3);
+  assert.deepEqual(plan.entries.map(e=>e.source),['駅だ','ミカエルだ','ミカだ']);
+});
+
 test('reuse exact keys, preserve manual edits, require translated safe candidates', () => {
   const current = {'猫だ':'', '犬だ':'犬犬', '鳥だ':null, '朝だ':'朝だ', '犬だ！':'', 'img/猫.png':'', 'BGM':'', '海だ':''};
   const old = {'猫だ':'小猫', '犬だ':'小狗', '鳥だ':'小鸟', '朝だ':'早晨', '犬だ!':'狗！', 'img/猫.png':'img/貓.png', '海だ':'海だ', '古い':'已删除'};
