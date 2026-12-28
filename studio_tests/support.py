@@ -57,7 +57,7 @@ class Isolated(unittest.TestCase):
                 {key: str(self.home) for key in ("LOCALAPPDATA", "XDG_STATE_HOME", "XDG_CONFIG_HOME")},
             )
         )
-        self.example = ROOT / "docs/examples/星桥驿站"
+        self.example = ROOT / "tests/fixtures/rpg"
         self.bundle = (
             {
                 key: put(self.home, key + "/SakuraTranslate.dll", b"MZ" + key.encode())

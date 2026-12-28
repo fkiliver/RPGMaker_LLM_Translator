@@ -112,7 +112,7 @@ class NativeWorkflow(Isolated):
         self.assertEqual(w.active, "unity")
         self.click(w.nav["policy"])
         w.strategy.component.setCurrentIndex(2)
-        self.click(w.strategy.example)
+        self.click(w.strategy.defaults_button)
         self.click(w.nav["unity"])
         self.wait()
         self.click(w.unity.prepare)
@@ -453,7 +453,7 @@ class NativeWorkflow(Isolated):
 
     def test_ui_has_no_web_dependency_and_is_sized_for_desktop(self):
         w = self.w
-        w.demo()
+        self.open_example()
         for size in ((1000, 640), (1248, 750), (1440, 900)):
             w.resize(*size)
             for key in ("library", "editor", "terms", "policy", "model", "tasks"):

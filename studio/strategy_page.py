@@ -134,13 +134,13 @@ class StrategyPage(Page):
         comp.addWidget(divider())
         self.keep = memo("每行一个完整菜单项，例如“开始游戏”", height=106)
         self.buttons = memo("按钮名|图片名=译文", height=106)
-        self.example = self.bind(button("补充示例", kind="mini"), self.add_buttons)
+        self.defaults_button = self.bind(button("补充常用按钮", kind="mini"), self.add_buttons)
         self.common = self.bind(button("补充菜单", kind="mini"), self.add_labels)
         entries = grid()
         entries.setColumnStretch(0, 1)
         entries.setColumnStretch(1, 1)
         entries.addLayout(row(label("已汉化菜单 · 原样保留", "field"), None, self.common), 0, 0)
-        entries.addLayout(row(label("图片按钮 · 仅 Mono", "field"), None, self.example), 0, 1)
+        entries.addLayout(row(label("图片按钮 · 仅 Mono", "field"), None, self.defaults_button), 0, 1)
         entries.addWidget(self.keep, 1, 0)
         entries.addWidget(self.buttons, 1, 1)
         comp.addLayout(entries)
@@ -186,7 +186,7 @@ class StrategyPage(Page):
             self.buttons.setPlainText(button_lines(data["ImageButtonLabels"]))
             mono = ws.game is not None and ws.game.runtime == "Mono"
             self.buttons.setEnabled(mono or bool(data["ImageButtonLabels"]))
-            self.example.setEnabled(mono)
+            self.defaults_button.setEnabled(mono)
         else:
             doc = ws.document
             settings = doc.options

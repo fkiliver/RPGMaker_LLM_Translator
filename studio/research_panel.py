@@ -56,19 +56,11 @@ class ResearchPanel(QWidget):
         welcome, intro = panel((16, 10, 16, 10), 6, "quiet")
         self.pages.addWidget(welcome)
         intro.addStretch()
-        intro.addWidget(label("点击示例，替换选中的关键词或行号，再按回车提问。", "hint", wrap=True))
-        self.examples = []
-        for glyph, question, keyword, kind in (
-            ("book", "「ミカ」说了什么？", "ミカ", "人物对白"),
-            ("search", "「星の鍵」在哪里出现过？", "星の鍵", "关键词"),
-            ("history", "第 3 行的上下文是什么？", "3", "前后文"),
-        ):
-            item = button(question, glyph, "switch")
-            item.clicked.connect(lambda _=False, q=question, k=keyword: self._fill(q, k))
-            self.examples.append(item)
-            tag = label(kind, "tag")
-            tag.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-            intro.addLayout(row(item, tag))
+        intro.addWidget(label("工程问答", "section"), 0, Qt.AlignCenter)
+        intro.addWidget(
+            label("在当前范围内查找人物对白、术语出处和上下文。回答可定位到原文。", "hint", wrap=True),
+            0, Qt.AlignCenter,
+        )
         intro.addStretch()
 
         response = QWidget()
@@ -129,7 +121,7 @@ class ResearchPanel(QWidget):
         options(self.citations, {})
         for view in (self.answer, self.source, self.target, self.trace):
             view.setPlainText("")
-        self.title.setText("从工程文本里找答案")
+        self.title.setText("检索工程文本")
         self.mode.clear()
         self.mode.hide()
         self.recent.hide()
@@ -144,8 +136,6 @@ class ResearchPanel(QWidget):
     def busy(self, active: bool):
         self._busy = active
         self.question.setEnabled(not active)
-        for item in self.examples:
-            item.setEnabled(not active)
         self._update()
 
     def history(self) -> tuple[tuple[str, str], ...]:
@@ -178,12 +168,6 @@ class ResearchPanel(QWidget):
     def _dismiss_error(self):
         self.error.clear()
         self.error.hide()
-
-    def _fill(self, question, keyword):
-        self._dismiss_error()
-        self.question.setText(question)
-        self.question.setFocus()
-        self.question.setSelection(question.index(keyword), len(keyword))
 
     def _update(self):
         pending = bool(self.question.text().strip())

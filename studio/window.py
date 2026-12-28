@@ -200,10 +200,8 @@ class Studio(QMainWindow, Operations):
         self.connection_button = button("设置模型", "model", "flat")
         self.connection_button.clicked.connect(lambda: self.guard(lambda: self.go("model")))
         bar.addWidget(self.connection_button)
-        helper, tools = menu_button("", "help", "flat", "使用帮助和示例")
-        action(tools, "打开内置示例", lambda: self.guard(self.demo), "book")
-        action(tools, "体验智能助手", lambda: self.guard(self.demo_assistant), "spark")
-        action(tools, "快捷键与使用帮助", self.help_box, "help")
+        helper = button("", "help", "flat", "快捷键与使用帮助")
+        helper.clicked.connect(self.help_box)
         bar.addWidget(helper)
         return frame
 

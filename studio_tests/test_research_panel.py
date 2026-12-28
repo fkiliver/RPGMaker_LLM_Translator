@@ -48,20 +48,14 @@ class ResearchPanelTests(Isolated):
         self.app.processEvents()
         self.assertFalse(self.errors)
 
-    def test_examples_are_editable_and_work_with_the_local_index(self):
+    def test_question_starts_blank_and_submits_only_user_text(self):
         p = self.panel
         self.assertFalse(p.send.isEnabled())
         self.assertFalse(p.clear.isEnabled())
         self.assertEqual(p.history(), ())
-        self.assertEqual(len(p.examples), 3)
-        for item, key in zip(p.examples, ("ミカ", "星の鍵", "3")):
-            with self.subTest(key=key):
-                QTest.mouseClick(item, Qt.LeftButton)
-                self.assertEqual(p.question.selectedText(), key)
-                self.assertEqual(p.question.text(), item.text())
-                self.assertTrue(research(item.text(), LINES, {}, {}).evidence)
+        self.assertFalse(p.question.text())
         self.assertFalse(self.questions)
-        p.question.insert("14")
+        p.question.setText("第 14 行的上下文是什么？")
         QTest.keyClick(p.question, Qt.Key_Return)
         self.assertEqual(self.questions, ["第 14 行的上下文是什么？"])
         self.assertEqual(p.history(), ())
@@ -69,7 +63,7 @@ class ResearchPanelTests(Isolated):
     def test_local_question_and_model_follow_up_with_real_research_engine(self):
         p = self.panel
         lines = (Line(2, "鍵はどこ？"), LINES[0], Line(4, "分からない。"))
-        p.examples[2].click()
+        p.question.setText("第 3 行的上下文是什么？")
         p.send.click()
         question = self.questions.pop()
         p.reply(question, research(question, lines, {}, {}), lines)
@@ -108,7 +102,6 @@ class ResearchPanelTests(Isolated):
         self.assertFalse(p.question.isEnabled())
         self.assertFalse(p.clear.isEnabled())
         p.send.click()
-        p.examples[0].click()
         self.assertEqual(self.questions, ["星の鍵"])
         self.assertEqual(p.question.text(), "  星の鍵  ")
         p.failed("模型请求已停止。")
@@ -192,7 +185,7 @@ class ResearchPanelTests(Isolated):
         self.assertFalse(p.question.isUndoAvailable())
         self.assertFalse(p.question.text())
         self.assertFalse(p.error.text())
-        self.assertTrue(p.examples[0].isVisible())
+        self.assertEqual(p.pages.currentIndex(), 0)
         self.assertTrue(all(not v.toPlainText() for v in p.findChildren(QPlainTextEdit)))
 
     def test_all_untrusted_text_is_plain(self):

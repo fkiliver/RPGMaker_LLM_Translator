@@ -2,54 +2,26 @@
 
 翻译 RPG Maker 游戏中的日文对白。从 MV / MZ 标准 JSON 提取文本、复用 MTool 旧译、分析角色和剧情，校对后导出补丁。也可直接打开 MTool JSON，或为 Translator++ 提供本地翻译服务。
 
-**[下载游戏翻译助手 v0.10.0 · Windows x64 完整包](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.0/SakuraStudio-v0.10.0-win-x64.zip)**　·　[单文件 EXE](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.0/SakuraStudio-v0.10.0-win-x64.exe)　·　[Release 与校验值](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/tag/v0.10.0)　·　[Wiki 教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki)
+**[下载游戏翻译助手 v0.10.1 · Windows x64 完整包](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.1/SakuraStudio-v0.10.1-win-x64.zip)**　·　[单文件 EXE](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.1/SakuraStudio-v0.10.1-win-x64.exe)　·　[Release 与校验值](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/tag/v0.10.1)　·　[Wiki 教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki)
 
 两个仓库提供同一款桌面程序，下载一份即可。完整解压到新目录，双击 **游戏翻译助手.exe**。保留 `packages` 可离线安装随包提供的 Unity 依赖。模型服务需另备。升级前请备份原工程、词表和译文。
 
-## 三分钟体验智能助手
+## 使用智能助手
 
-1. 按 **Ctrl+7**，点 **体验助手示例**。已有工程时，从右上角问号菜单点 **体验智能助手**。示例含 16 行虚构对白。
-2. 选 **本地规则 → 综合检查**，点 **预览输入** 看范围，再点 **开始分析**。整个练习无需联网。
-3. 打开 **审核建议**，核对 `ルナ → 露娜` 的出处，查看第 10 行被误改为 `\V[2]` 的变量，确认应恢复为 `\V[1]`。勾选认可的项，点 **写入所选**。继续修改前可点 **撤销写入**。
-4. 到 **工程问答** 输入“「ミカ」说了什么？”，选右侧引用行核对原译文。
+在 **模型接口** 设置翻译服务。若翻译模型只负责日中翻译，在 **智能助手 → 分析模型** 中选择独立的通用模型，确认它支持指令和 JSON 输出。无需模型的校对与检索可选择 **本地规则**。
 
-![审核术语和第 10 行控制符修复，右侧可查看依据](docs/assistant-review.png)
+1. 在工程库打开 MV / MZ 或 MTool 来源，或按 **Ctrl+O** 打开 JSON。在校对页选中需要分析的文本，按 **Ctrl+7**。
+2. 选择 **当前选中**、**当前场景** 或 **跨场景抽样**。在任务目标中注明术语类别和校对要求，选择工具或使用 **模型规划**。
+3. 检查 **预览输入**，开始分析。对照 **审核建议** 中的原文出处，确认专名、人物关系和控制符，点 **写入所选**。
+4. 回到 **翻译校对 → 查看上文**，核对命中的术语和剧情记忆。批量翻译会处理整个工程的待译行。单独打开文件时请另存进度。
 
-## 用模型分析整段剧情
+![智能助手的工程和文件入口](docs/assistant-home.png)
 
-**从游戏文本建立术语表**。打开 MV / MZ 工程或 MTool JSON。先在校对页选一小段对白，再按 **Ctrl+7**，范围选 **当前选中**。数万行工程可以先用 **跨场景抽样**，从 96 行开始。
-
-> 提取人名、地名和组织名。对照已校译文找冲突，保留中点和全角写法。整理人物关系，只记录原文有证据的事实。
-
-审核后点 **写入所选**，到 **翻译校对 → 查看上文** 核对当前句命中的记忆。先试译一句，再决定是否翻译剩余文本。**翻译剩余** 会处理整个工程的待译行。单独打开的文件需另存进度才能保留词表、记忆和校对状态。
-
-### 让模型按任务执行
-
-1. **配好两个角色**。在 **模型接口** 配置翻译模型。若使用 Sakura 或 GalTransl，可在 **智能助手 → 分析模型 → 独立模型** 选支持指令与 JSON 的通用模型。可沿用翻译地址，临时密钥单独填写。点 **测试分析**。
-2. **说明目标**。分析方式选 **分析模型**，把上面的要求写入任务目标，点 **模型规划**。核对工具和范围。可从每批 4 行、每轮 3 步、交叉复查 1 项开始。先看 **预览输入**，再确认发送。
-3. **核对证据**。在 **已复查** 列表点 **复查结果**，对照其他行和备选译名。点 **补充疑点** 可再问一次。模型不会替你确认写入。想跑完所有步骤，请在写入前从 **任务历史** 继续执行。
-
-![智能助手的任务目标、选区摘录和执行计划](docs/assistant-model.png)
-
-[七张图看完整流程](docs/assistant.md) · [模型设置与复查示例](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/智能助手) · [工程备份](docs/projects.md) · [离线评测与局限](docs/assistant-eval.md)
+[智能助手文档](docs/assistant.md) · [模型设置与复查](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/智能助手) · [工程备份](docs/projects.md) · [离线评测与局限](docs/assistant-eval.md)
 
 **发送范围**　模型规划只用目标和工程统计。分析、复查或问答会用到所选范围内的相关文本、命中的词条和剧情资料。只向可信服务提交有权处理的材料。任务记录保存在本机，可从 **任务历史** 删除。
 
-![翻译校对页中的对白、专名与控制符，示例为星桥驿站](docs/studio-editor.png)
-
 ## RPG Maker 与 MTool 操作
-
-### 第一次使用，先导出一个补丁
-
-完整包附带 **星桥驿站**，一套没有游戏程序的练习数据。以下步骤无需模型，也不会覆盖原文件。
-
-1. 点 **工程库 → 添加游戏**，选中 `示例/星桥驿站`，或者将该文件夹拖入工作台。首次打开会读到 19 条原生文本。
-2. 保持右上角为原生数据来源。点 **复用旧译 → ManualTransFile.json**，核对“美嘉”和“星之钥在井底。”，点 **应用 2 条**。
-3. 点 **导出 → 游戏补丁 ZIP**，另存到新位置。只应用这两条时，打开压缩包可以看到 `data/Map001.json`。下次从工程库双击这款游戏可继续编辑。
-
-![从同一游戏的 MTool 旧译中选用两条译文](docs/studio-reuse.png)
-
-### 翻译自己的游戏
 
 1. **建立工程**。从 **工程库** 拖入游戏 EXE、根目录，或点 **扫描游戏库** 加入多款游戏。双击一款游戏继续。若发现多个文本来源，可在校对页右上角切换，各自保存进度。
 2. **设置模型**。到 **模型接口** 填服务地址，点 **获取列表** 或填写实际模型 ID。使用 Sakura 14B 时可选 **更多 → 填入 Sakura 14B 参数**。用 **测试翻译** 核对问候语的译文，再点 **保存为默认**。临时 API 密钥不随预设保存。
@@ -76,7 +48,7 @@
 
 假设模型服务运行在本机 8080 端口，可在 **模型接口** 填 `http://127.0.0.1:8080/v1`。核对服务地址后再提供密钥。**获取列表** 只查询模型，**测试翻译** 只发送固定问候语。正式翻译会发送原文、启用的上文、术语和匹配的剧情记忆。模型 ID 应与服务端列出的名称或别名一致，提示模板只决定请求格式。
 
-![独立模型接口页，截图使用示例地址](docs/studio-model.png)
+![翻译模型的服务连接与推理参数](docs/studio-model.png)
 
 工作台默认使用 Chat Completions。上游支持 [Responses](https://developers.openai.com/api/docs/guides/migrate-to-responses) 时，可切换协议并核对 `/v1/responses`。两者均为非流式。Responses 请求设置 `store=false`，只携带本地选择的上下文，不发送温度、Top P 和频率惩罚。输出上限包含推理用量。未完成、工具调用、拒绝和含思考标签的响应会被拦截。远程服务实际如何处理数据请核对其说明。
 
@@ -90,17 +62,17 @@
 | [Sakura v1.0](https://github.com/SakuraLLM/SakuraLLM) | `sakura` / `1.0` | `sakura` |
 | [Sakura v2.0beta1](https://huggingface.co/SakuraLLM/Sakura-14B-Qwen3-v2.0beta1-GGUF) | `sakura` / `2.0beta1`，省略 system 消息，上文按原文和译文配对 | `sakura2` |
 
-词典可写成 `{"柑奈":["柑奈","女主角"],"学園":"学院"}`。`Partial` 按本次原文匹配词条，`Full` 发送全部普通词条。用 **术语表 → 锁定译名 → 保存术语** 或 `{"星乃":["星野","角色","lock"]}` 固定译名。匹配时优先长词，区分精确写法与全半角别名，跳过脚本与标签属性。选用远程服务时，原文、词典、启用的上文和所填密钥会发往该服务。请确认地址可信。工作台使用页面填写的配置，命令行使用下方的配置文件或环境变量。
+词典以原文为键，值为译名或含译名和备注的数组。`Partial` 按本次原文匹配词条，`Full` 发送全部普通词条。用 **术语表 → 锁定译名 → 保存术语** 固定译名。手工维护 JSON 时，将条目值设为 `["译名","备注","lock"]`。匹配时优先长词，区分精确写法与全半角别名，跳过脚本与标签属性。选用远程服务时，原文、词典、启用的上文和所填密钥会发往该服务。请确认地址可信。工作台使用页面填写的配置，命令行使用下方的配置文件或环境变量。
 
 ## 手动启动
 
-需要从源码运行时，先[下载配套双仓源码](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.0/SakuraStudio-v0.10.0-source.zip)并解压。保留 `RPGMaker_LLM_Translator` 和 `SakuraTranslator` 两个相邻目录，双击其中任一 `start.cmd`。首次运行需要 Python 3.12 或 uv。若只取得 GitHub 自动生成的单仓源码包，另取 [SakuraTranslator v0.10.0](https://github.com/fkiliver/SakuraTranslator/tree/v0.10.0) 并按上述名称并排放置。
+需要从源码运行时，先[下载配套双仓源码](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.1/SakuraStudio-v0.10.1-source.zip)并解压。保留 `RPGMaker_LLM_Translator` 和 `SakuraTranslator` 两个相邻目录，双击其中任一 `start.cmd`。首次运行需要 Python 3.12 或 uv。若只取得 GitHub 自动生成的单仓源码包，另取 [SakuraTranslator v0.10.1](https://github.com/fkiliver/SakuraTranslator/tree/v0.10.1) 并按上述名称并排放置。
 
 [桌面构建与测试](docs/studio.md#从源码运行与构建)包含插件构建、运行依赖、离线包校验和 `--verify-bridge` 自检。维护旧版网页工作台可单独运行 `start-web.cmd`。
 
 ## MTool 命令行
 
-[下载 main.exe](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.0/main.exe)。需要批处理时可单独使用。运行 `.\main.exe --help` 可查看帮助，不会开始翻译。
+[下载 main.exe](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.1/main.exe)。需要批处理时可单独使用。运行 `.\main.exe --help` 可查看帮助，不会开始翻译。
 
 1. 将 `main.exe`、`ManualTransFile.json` 的副本和下方的 `config.json` 放在同一个任务目录。按实际的模型服务修改 `endpoint` 和 `model`。
 2. 在该目录打开 PowerShell，运行 `.\main.exe`。程序按**当前工作目录**查找配置和相对路径。使用源码时，也可以把两个 JSON 放到 `Mtool` 目录，安装 [Mtool/requirements.txt](Mtool/requirements.txt) 后，在该目录运行 `python main.py`。
@@ -114,9 +86,9 @@
   "model_type": "galtransl",
   "model_version": "4",
   "use_dict": true,
-  "dict": {"星乃": ["星野", "药师", "lock"], "森の入口": ["森林入口", "地名"]},
+  "dict": {},
   "dict_mode": "Partial",
-  "story_notes": {"星乃": "星乃是镇上的药师。"},
+  "story_notes": {},
   "max_workers": 1,
   "batch_size": 1,
   "context_size": 0,

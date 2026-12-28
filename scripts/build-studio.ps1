@@ -61,13 +61,27 @@ VSVersionInfo(
         $flags += @("--add-data","$dll;$runtime")
     }
     foreach ($asset in @("studio/theme.qss","studio/mark.svg","studio/arrow.svg","studio/check.svg","studio/up.svg",
-                         "web/art.png","docs/examples/story.json","docs/examples/assistant.json")) {
+                         "web/art.png")) {
         $source = (Resolve-Path -LiteralPath $asset).Path
         $target = Split-Path $asset -Parent
         $flags += @("--add-data","$source;$target")
     }
     & $Python -X utf8 -m PyInstaller @flags studio_main.py
     if ($LASTEXITCODE) { throw "Native build failed. Diagnostics in $work" }
+    # The desktop executable reads only user-selected projects. Refuse packaged
+    # documentation, tutorial data and test fixtures, even if added by a hook.
+    $audit = @'
+from PyInstaller.archive.readers import CArchiveReader
+import sys
+archive = CArchiveReader(sys.argv[1])
+for name in archive.toc:
+    parts = name.replace(chr(92), "/").casefold().split("/")
+    if parts[0] in {"docs", "tests", "studio_tests", "examples"}:
+        raise SystemExit("Unexpected data in desktop build: " + name)
+'@
+    & $Python -X utf8 -c $audit $file
+    if ($LASTEXITCODE) { throw "Unexpected development data in the application bundle." }
+
     & $Python -X utf8 "scripts/studio-notices.py" (Join-Path $Output "licenses")
     if ($LASTEXITCODE) { throw "Third-party notices could not be assembled." }
     if ($Packages) {

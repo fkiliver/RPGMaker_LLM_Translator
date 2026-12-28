@@ -248,9 +248,6 @@
           <Button x:Name="Model" Style="{StaticResource SideLink}">
             <StackPanel Orientation="Horizontal"><Path Style="{StaticResource SideIcon}" Data="M3 7h8m5 0h5M3 17h3m5 0h10M16 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M11 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0"/><TextBlock Text="模型接口"/></StackPanel>
           </Button>
-          <Button x:Name="Sample" Style="{StaticResource SideLink}">
-            <StackPanel Orientation="Horizontal"><Path Style="{StaticResource SideIcon}" Data="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/><TextBlock Text="示例工程"/></StackPanel>
-          </Button>
         </StackPanel>
       </ScrollViewer>
     </DockPanel>

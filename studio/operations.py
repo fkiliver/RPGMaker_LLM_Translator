@@ -14,7 +14,7 @@ from Mtool.story_notes import select_notes
 from Mtool.task_file import atomic_write
 from desktop import translation_cache as cache
 
-from .documents import Document, json_bytes, load_json
+from .documents import json_bytes, load_json
 from .jobs import history, translate_one, translate_pending
 from .workspace import Workspace, scan_folder
 
@@ -110,7 +110,9 @@ class Operations:
             return
         self.flush()
         if self.ask_save():
-            self.run("打开文本", lambda job: Workspace.file(path), self.adopt)
+            # Keep imports initiated on the assistant page in the same workflow.
+            analyze = self.active == "assistant"
+            self.run("打开文本", lambda job: Workspace.file(path), lambda ws: self.adopt(ws, analyze=analyze))
 
     def scan(self, root, *, single=True):
         self.flush()
@@ -162,31 +164,7 @@ class Operations:
             self.adopt,
         )
 
-    def demo(self):
-        if self.busy:
-            raise ValueError("请等待当前任务完成。")
-        self.flush()
-        if not self.ask_save():
-            return
-        root = Path(__file__).resolve().parents[1] / "docs/examples"
-        doc = Document(load_json(root / "story.json"))
-        self.adopt(Workspace("星桥驿站 · 示例文本", document=doc))
-        self.toast("示例在内存中打开，不会登记到工程库")
-
-    def demo_assistant(self):
-        if self.busy:
-            raise ValueError("请等待当前任务完成。")
-        self.flush()
-        if not self.ask_save():
-            return
-        sample = Path(__file__).resolve().parents[1] / "docs/examples/assistant.json"
-        doc = Document(load_json(sample))
-        self.adopt(Workspace("星桥驿站 · 助手示例", document=doc))
-        self.go("assistant")
-        self.assistant.task.preset("terms" if self.assistant.mode.currentData() == "sakura" else "all")
-        self.toast("示例在内存中打开。可先在本地检查术语、数字和变量，再试用分析模型。")
-
-    def adopt(self, workspace, *, direct=False):
+    def adopt(self, workspace, *, direct=False, analyze=False):
         self.ws = workspace
         self.last_save_error = ""
         self.autosave.stop()
@@ -198,7 +176,8 @@ class Operations:
             self.unity.bind_workspace(workspace)
         self.sync_cards(projects.catalog())
         self.refresh_nav()
-        self.go("unity" if workspace.game and not direct else "editor")
+        page = "unity" if workspace.game and not direct else "editor"
+        self.go("assistant" if analyze and workspace.document else page)
         self.toast(workspace.warning or f"已打开 {workspace.name}")
 
     def reload_cache(self, manual=False):

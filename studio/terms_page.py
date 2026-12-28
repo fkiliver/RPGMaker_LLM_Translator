@@ -74,7 +74,7 @@ class TermsPage(Page):
         form = box(body, gap=13, margins=18)
         self.title = label("添加术语", "section")
         form.addLayout(row(image_icon("book", VIOLET), self.title, None))
-        self.src, self.dst = edit("如 ミカ"), edit("如 美嘉")
+        self.src, self.dst = edit("原文"), edit("译名")
         self.note = edit("角色、场景或用法")
         form.addLayout(field("日文原文", self.src))
         form.addLayout(field("中文译名", self.dst))

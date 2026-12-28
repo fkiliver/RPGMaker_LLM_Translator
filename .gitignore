@@ -2,7 +2,7 @@ __pycache__
 *.gguf
 *.log
 ManualTransFile.json
-!/docs/examples/星桥驿站/ManualTransFile.json
+!/tests/fixtures/rpg/ManualTransFile.json
 TranslatedFile.json
 TransFile/
 TranslatedFile/
