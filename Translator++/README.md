@@ -1,6 +1,6 @@
 # Translator++ 工作流
 
-在 Translator++ 提取文本和回注译文，用[游戏翻译助手 v0.10.0](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.0/SakuraStudio-v0.10.0-win-x64.zip)处理上文、术语和控制符。工作台内置连接服务，无需另开命令行。[图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/Translator--部署流程)包含插件设置和回注步骤。
+在 Translator++ 提取文本和回注译文，用[游戏翻译助手 v0.10.1](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.1/SakuraStudio-v0.10.1-win-x64.zip)处理上文、术语和控制符。工作台内置连接服务，无需另开命令行。[图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/Translator--部署流程)包含插件设置和回注步骤。
 
 使用[智能助手](../docs/assistant.md)确认新词条或剧情记忆后，重启桥接服务，让下一次翻译读取新设置。
 
@@ -76,7 +76,7 @@ $reply.choices[0].message.content | ConvertFrom-Json
 
 - 后端将 `${dat[1]}`、`$dat[1]`、`\C[1]`、`%1` 等识别到的控制符替换为带分隔符的占位符，避免编号与紧随的数字合并。每行校验顺序、数量及空行布局，成功后恢复原控制符和换行格式。
 - `<SG説明:自由行動の説明です>` 这类 SG 标签仅翻译冒号后的值，保留标签名和外部文本。模板插值或函数参数里的 `>` 不会提前结束字段。SG 标签未闭合或互相嵌套时，服务会拒绝整批并提示行号。
-- `LLM_HISTORY_MODE=smart` 且历史条数大于 0 时，按原文顺序处理同一请求中的字段和对白。菜单和控制符不占用对白条数，场景标记会清空上文。不同请求之间不共享上文。示例见[锁定词表](../docs/examples/story-terms.json)。
+- `LLM_HISTORY_MODE=smart` 且历史条数大于 0 时，按原文顺序处理同一请求中的字段和对白。菜单和控制符不占用对白条数，场景标记会清空上文。不同请求之间不共享上文。锁定词条以当前工程的词表为准。
 - `LLM_HISTORY_MODE=story` 还会按当前说话人或词条找回同场景较早的相关句。可从 `LLM_HISTORY=6`、`LLM_HISTORY_CHARS=1536` 开始。若插件每次只发送一条独立请求，则没有可回顾的前句。
 - 输入格式错误会返回 HTTP 422，上游异常或结构校验多次失败会返回 HTTP 502 和出错行号。该批次不会返回错位的部分结果。请缩小批次、检查控制符或提高输出上限后重试。独立运行 `api.py` 时还可查看同目录的 `log.log`。
 
@@ -108,7 +108,7 @@ $reply.choices[0].message.content | ConvertFrom-Json
 
 ### 可选的 GGUF 模式
 
-旧版写死了模型路径和多卡进程列表。现在可以在 `Translator++` 目录通过环境变量选择本地 GGUF，按设备安装 [llama-cpp-python](https://llama-cpp-python.readthedocs.io/en/latest/)。以下示例使用已下载的模型。
+旧版写死了模型路径和多卡进程列表。现在可以在 `Translator++` 目录通过环境变量选择本地 GGUF，按设备安装 [llama-cpp-python](https://llama-cpp-python.readthedocs.io/en/latest/)。请在本地模型目录执行以下命令。
 
 ```powershell
 $env:LLM_GGUF = 'D:\Models\Galtransl-v4-4B-2601-Q5_K_S.gguf'

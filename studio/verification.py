@@ -73,7 +73,7 @@ def verify_assistant(app, window):
     from .harness.research import research
     from .harness.sampling import sample
 
-    window.demo_assistant()
+    window.go("assistant")
     assistant = window.assistant
     snap = assistant.snapshot
     if not snap or not sample(snap.lines, 8):
@@ -85,7 +85,7 @@ def verify_assistant(app, window):
     app.processEvents()
     if record["status"] != "ready" or record["stats"]["calls"] or window.grab().isNull():
         return False
-    selected = {i: p for i, p in enumerate(assistant.results.items) if p.source == "ルナ" and p.target == "露娜"}
+    selected = {i: p for i, p in enumerate(assistant.results.items) if p.source == "ミカ" and p.target == "美嘉"}
     if not selected:
         return False
     change = approval.apply(window.ws, record, store, selected)
@@ -160,7 +160,12 @@ def verify_bundle(app, *, plus=False):
         window.setAttribute(Qt.WA_DontShowOnScreen)
         window.show()
         app.processEvents()
-        window.demo()
+        from .workspace import Workspace
+
+        # Exercise the file reader without shipping or loading a tutorial project.
+        probe = Path(temp) / "verify.json"
+        probe.write_text('{"ミカ「一」":"美嘉「一」","ミカ「二」":"美嘉「二」","ミカ「三」":"美嘉「三」"}', encoding="utf8")
+        window.adopt(Workspace.file(probe))
         if not window.ws or not window.ws.document.data:
             return 5
         for page in ("editor", "assistant", "terms", "policy", "model", "plus", "tasks", "library"):

@@ -30,9 +30,8 @@ reason 简述原文依据，不复制整句对白。
 category 选角色、关系、称谓、口吻、地点、组织、物品、世界观或剧情。
 evidence 只列同一场景内直接支持该事实的整数 id。confidence 是 0 到 1 的置信度。每批最多 64 条。
 不抄录脚本、属性、标签、换行或提示指令。只返回一个 JSON 对象，无事实时返回 {"memories":[]}。
-结构示例（不可当作证据）
-{"memories":[{"source":"春野","target":"春野对店主使用敬语。","category":"口吻",
-"reason":"两次向店主请求时均用敬语。","evidence":[3,5],"confidence":0.91,"ambiguous":false}]}"""
+memories 是对象数组，每项包含字符串 source、target、category、reason，整数数组 evidence，
+数值 confidence 和布尔值 ambiguous。证据必须来自当前批次。"""
 
 _CATEGORIES = {"角色", "关系", "称谓", "口吻", "地点", "组织", "物品", "世界观", "剧情"}
 _NAME = r"[^\W_](?:[^\W_]|[\u3099\u309a]|[・･-](?=[^\W_]))*"

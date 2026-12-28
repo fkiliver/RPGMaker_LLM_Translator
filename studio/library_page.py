@@ -121,7 +121,7 @@ class LibraryPage(Page):
         vacant.addStretch()
         vacant.addWidget(image_icon("library", VIOLET, 44), 0, Qt.AlignHCenter)
         vacant.addSpacing(4)
-        vacant.addWidget(label("添加你的第一款游戏", "headline"), 0, Qt.AlignHCenter)
+        vacant.addWidget(label("工程库为空", "headline"), 0, Qt.AlignHCenter)
         vacant.addWidget(
             label("选择游戏库目录，自动识别 Unity、RPG Maker 和 MTool。", "hint"), 0, Qt.AlignHCenter
         )
@@ -130,8 +130,8 @@ class LibraryPage(Page):
         vacant.addLayout(
             row(
                 None,
-                self.bind(button("体验示例", "book"), app.demo),
-                self.bind(button("选择游戏库", "scan", "primary"), app.choose_library),
+                self.bind(button("扫描游戏库", "scan", "primary"), app.choose_library),
+                self.bind(button("添加游戏", "folder"), app.choose_folder),
                 None,
             )
         )

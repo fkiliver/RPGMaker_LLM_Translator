@@ -51,7 +51,7 @@ class AssistantFlow(Isolated):
         self.w.resize(1120, 690)
         self.w.confirm = lambda *args: True
         self.app.processEvents()
-        self.w.adopt(Workspace("星桥驿站", document=Document({"data": sample()})))
+        self.w.adopt(Workspace("project", document=Document({"data": sample()})))
         self.a = self.w.assistant
         self.click(self.w.nav["assistant"])
         self.task, self.results = self.a.task, self.a.results
@@ -148,7 +148,7 @@ class AssistantFlow(Isolated):
         self.a.open_task("terms", "visible")
         self.assertEqual([r.id for r in self.a._request().rows(self.a.snapshot)], [3])
         self.assertFalse(chat.history())
-        self.w.demo()
+        self.w.adopt(Workspace("other", document=Document({"data": {"翻訳": ""}})))
         self.assertIsNone(self.a.record)
         self.assertIsNone(self.a.snapshot)
 
@@ -360,12 +360,26 @@ class AssistantFlow(Isolated):
                 self.assertIn(value["kind"], (mode, "skip"))
         self.assertFalse(self.a.store.recent(snap.scope))
 
-    def test_built_in_example_from_empty_library_round_trip(self):
+    def test_import_file_from_empty_assistant_checks_only_its_own_rows(self):
         self.w.ws = None
         self.w.go("library")
         self.w.go("assistant")
         self.assertEqual(self.a.deck.currentIndex(), 4)
-        self.click(self.a.demo)
+        self.assertFalse(hasattr(self.w, "demo_assistant"))
+        self.assertFalse(hasattr(self.w, "demo"))
+        with patch.object(self.w, "pick", return_value=None):
+            self.click(self.a.open_text)
+        self.assertIsNone(self.w.ws)
+        rows = {**sample(), **{f"地図{i}": "" for i in range(11)}}
+        raw = json.dumps(rows, ensure_ascii=False).encode()
+        path = put(self.home, "input.json", raw)
+        with patch.object(self.w, "pick", return_value=path):
+            self.click(self.a.open_text)
+        self.wait()
+        self.assertEqual(self.w.active, "assistant")
+        self.assertEqual(self.w.ws.document.data, rows)
+        self.assertEqual(path.read_bytes(), raw)
+        self.assertFalse(projects.catalog())
         self.a._estimate()
         self.assertEqual(len(self.a.snapshot.lines), 16)
         self.a.limit.setValue(7)
@@ -375,7 +389,7 @@ class AssistantFlow(Isolated):
         self.click(self.task.start)
         self.wait()
         self.assertEqual(self.a.record["config"]["ids"], list(self.a.sample_ids))
-        self.w.demo()
+        self.w.adopt(Workspace("other", document=Document({"data": {"翻訳": ""}})))
         self.assertEqual(self.results.items, [])
         self.assertIsNone(self.results.cursor)
         self.assertEqual(self.results.target.toPlainText(), "")

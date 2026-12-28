@@ -164,8 +164,8 @@ test('a damaged translation can never suggest a spelling and user choices merge 
 });
 
 test('documented merge keeps the existing name and skips ambiguous spellings', () => {
-  const base = require('../docs/examples/story-terms.json');
-  const plan = review.planMerge(base, require('../docs/examples/extra-terms.json'));
+  const base = require('./fixtures/story-terms.json');
+  const plan = review.planMerge(base, require('./fixtures/extra-terms.json'));
   assert.deepEqual([plan.additions, plan.same, plan.conflicts], [2, 1, 1]);
   assert.deepEqual(plan.ambiguous, ['ｼﾛ / シロ']);
   const merged = review.combine(base, plan.items.filter(item => !item.before));
@@ -176,8 +176,8 @@ test('documented merge keeps the existing name and skips ambiguous spellings', (
 });
 
 test('the ten-line review example distinguishes formatting errors from optional hints', () => {
-  const check = require('../web/review.js').checker(require('../docs/examples/story-terms.json'), 12);
-  const rows = Object.entries(require('../docs/examples/review.json'));
+  const check = require('../web/review.js').checker(require('./fixtures/story-terms.json'), 12);
+  const rows = Object.entries(require('./fixtures/review.json'));
   assert.deepEqual(rows.map(([src, dst]) => check(src, dst).flags), [
     [], ['term'], [], ['address'], ['number'], ['quotes'], [], ['control'], ['width'], []
   ]);

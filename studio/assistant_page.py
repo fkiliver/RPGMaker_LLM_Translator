@@ -113,20 +113,19 @@ class AssistantPage(Page, AssistantTools):
         intro, guide = panel(28, 14)
         guide.addStretch(1)
         for text, style in (
-            ("从一段游戏对白开始", "headline"),
-            ("打开工程后，可以直接提问、整理术语和剧情记忆，也能逐条检查译文。", "field"),
-            ("内置示例包含两个场景、译名冲突和控制符错误。选择本地规则可离线体验。", "hint"),
+            ("未打开工程", "headline"),
+            ("从工程库选择游戏，或直接打开 MTool JSON、工程进度和 Unity 翻译缓存。", "hint"),
         ):
             hint = label(text, style)
             hint.setAlignment(Qt.AlignCenter)
             guide.addWidget(hint)
-        self.demo = self.bind(button("体验助手示例", "spark", "primary"), app.demo_assistant)
+        self.open_text = self.bind(button("打开文本", "file"), app.choose_file)
         guide.addLayout(
             row(
                 None,
-                self.demo,
-                self.bind(button("选择游戏", "folder"), app.choose_folder),
-                self.bind(button("打开文本", "file"), app.choose_file),
+                self.bind(button("工程库", "library", "primary"), lambda: app.go("library")),
+                self.bind(button("添加游戏", "folder"), app.choose_folder),
+                self.open_text,
                 None,
             )
         )
@@ -164,7 +163,7 @@ class AssistantPage(Page, AssistantTools):
     def sync(self):
         ws = self.app.ws
         if not ws:
-            self.caption.setText("分析前可独立设置模型，所有建议由你审核。")
+            self.caption.setText("术语提取、剧情记忆、译文校对与工程问答")
             self.deck.setCurrentIndex(4)
             self.options_bar.hide()
             for control in (self.memories, self.history, self.new):

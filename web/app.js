@@ -752,12 +752,6 @@ window.ondrop = e => {
   if (document.body.classList.contains('catalogMode') && e.dataTransfer.files.length) $('mtool').click();
   if (!bridgeView && $('modelPage').hidden && !document.querySelector('dialog[open]')) openFile(e.dataTransfer.files[0]);
 };
-$('demo').onclick = guard(() => load({
-  '「おはよう、勇者さん！」':'「早上好，勇者！」','北の森に行ってみよう。':'','\\C[2]薬草\\C[0]を手に入れた！':'',
-  '星乃は空を見上げた。\n遠くに光が見える。':'','冒険を続けますか？':'','audio/bgm/森.ogg':'',
-  'ミカ「星乃、見て！」\n橋の向こうだよ。':'美嘉「星乃，快看！」\n就在桥的另一边。','橋の向こうだよ。':'',
-  'ﾐｶ「急いで！」':'米卡「快点！」','星乃「今行くよ！」':'星乃「这就来！」'
-}, '示例故事.json'));
 function download(name, value) {
   saveBlob(name,new Blob([JSON.stringify(value,null,2)], {type:'application/json'}));
 }

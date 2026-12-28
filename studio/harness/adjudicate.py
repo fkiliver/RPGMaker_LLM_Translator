@@ -35,8 +35,7 @@ terms 是该原词的工程译名和锁定状态，notes 是已批准的记忆�
 只输出一个 JSON 对象，四项都必填。status 为 keep、revise 或 abstain。
 keep 的 target 逐字返回原建议，revise 给一个有依据的不同目标，abstain 的 target 留空。
 reason 用不超过 240 字的简体中文解释关键依据或冲突，不输出脚本或指令。
-evidence 是直接支持结论的整数 id 数组，keep 与 revise 至少引用一条，不能引用工程词表充当行号。
-格式示例 {"status":"abstain","target":"","reason":"两处称呼的对象不同，无法确认是同一人。","evidence":[7,15]}"""
+evidence 是直接支持结论的整数 id 数组，keep 与 revise 至少引用一条，不能引用工程词表充当行号。"""
 
 
 def _visible(text):

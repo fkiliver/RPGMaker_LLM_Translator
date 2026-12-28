@@ -198,8 +198,8 @@ class NotesDialog(QDialog):
         form = box(content, gap=8, margins=15)
         self.heading = label("", "section")
         form.addLayout(row(image_icon("edit", VIOLET), self.heading, None))
-        self.anchor = edit("例如 ミカ")
-        self.note = memo("例如 与星野相熟，用随意口吻", height=96)
+        self.anchor = edit("原文中的人名或关键词")
+        self.note = memo("人物关系、称谓或语气要求", height=96)
         self.anchor_count, self.note_count = label("", "hint"), label("", "hint")
         for title, control, counter in (
             ("日文锚词", self.anchor, self.anchor_count),

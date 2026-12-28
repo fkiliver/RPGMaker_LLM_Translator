@@ -40,7 +40,7 @@
 <div class="tag"><i></i> RPG MAKER &nbsp; / &nbsp; MV · MZ · MTOOL</div>
 <h1>从游戏目录开始</h1>
 <p>自动查找 MTool 译文，或提取 MV / MZ 的对白和选项。</p>
-<div class="group"><button class="primary" id="pickGame"><svg><use href="#folder"/></svg>选择游戏目录</button><button id="libraryOpen" type="button">扫描游戏库</button><button id="open">打开 JSON</button><button id="demo" class="text">打开示例 <svg><use href="#arrow"/></svg></button></div>
+<div class="group"><button class="primary" id="pickGame"><svg><use href="#folder"/></svg>选择游戏目录</button><button id="libraryOpen" type="button">扫描游戏库</button><button id="open">打开 JSON</button></div>
 </section>
 <section id="gameScan" class="panel scan" hidden>
 <div class="row"><h2 id="gameName"></h2><button class="text" id="changeGame">重新选择</button></div>
@@ -144,7 +144,7 @@
 <label>温度 · Temperature<input type="number" min="0" max="2" step="any" name="temperature" placeholder="模板默认值"></label>
 <label>核采样 · Top P<input type="number" min="0" max="1" step="any" name="top_p" placeholder="模板默认值"></label>
 </div>
-<div class="testZone"><button type="button" id="testModel"><svg><use href="#spark"/></svg>测试连接</button><span id="testResult" role="status">用一句示例日文试译，检查接口是否能返回译文。</span></div>
+<div class="testZone"><button type="button" id="testModel"><svg><use href="#spark"/></svg>测试连接</button><span id="testResult" role="status">向模型发送一条测试请求，检查连接和响应。</span></div>
 <p>翻译时将向此服务发送正文、术语和启用的上文。密钥只用于本次会话。</p>
 <div id="defaultModel" hidden>
   <div class="group"><button type="button" id="setDefault">设为本机默认</button><button type="button" id="clearDefault" hidden>清除默认</button></div>
@@ -178,13 +178,13 @@
 <div id="termsPanel" hidden><label>术语匹配<select name="dict_mode"><option value="Partial">按原文匹配</option><option value="Full">完整词表</option></select></label>
 <div class="group"><button id="discoverTerms" type="button">从当前文本提取专名</button><small id="discoverNote">仅在本机查找候选</small></div>
 <div id="termEditor">
-<div class="pairs"><label>日文原名<input id="termKey" placeholder="星乃" autocomplete="off"></label>
-<label>指定译名<input id="termTarget" placeholder="星野" autocomplete="off"></label></div>
-<label>备注（选填）<input id="termNote" placeholder="角色名，女主角" autocomplete="off"></label>
+<div class="pairs"><label>日文原名<input id="termKey" placeholder="原文" autocomplete="off"></label>
+<label>指定译名<input id="termTarget" placeholder="译名" autocomplete="off"></label></div>
+<label>备注（选填）<input id="termNote" placeholder="类别或用法" autocomplete="off"></label>
 <div class="row"><label class="checkLine"><input id="lockTerm" type="checkbox" checked>锁定译名</label><button type="button" id="saveTerm">写入词表</button></div>
 <p id="termResult" role="status">锁定后将直接还原指定译名。普通术语只给模型作参考。</p>
 </div>
-<label>术语 JSON<textarea id="terms" rows="6" placeholder='{"星乃":["星乃","女主角"],"魔法使い":"魔法师"}'></textarea></label>
+<label>术语 JSON<textarea id="terms" rows="6" placeholder='{}'></textarea></label>
 <input type="file" id="termFile" accept=".json" hidden>
 <input type="file" id="mergeFile" accept=".json" hidden>
 <div class="group"><button type="button" id="readTerms" title="导入并替换当前词表">导入词表</button><button type="button" id="mergeTerms">合并词表</button><button type="button" id="writeTerms">导出词表</button></div>

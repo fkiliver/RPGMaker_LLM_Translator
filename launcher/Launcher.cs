@@ -252,7 +252,6 @@ namespace GameTranslation
         readonly Suite tools;
         readonly ProjectHost host;
         readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        readonly string sample = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"RPGMaker\docs\examples\星桥驿站");
         readonly ListBox games;
         readonly TextBox query, note;
         readonly ComboBox engine, scope, order, stage;
@@ -309,8 +308,6 @@ namespace GameTranslation
             Click("Save", () => Save(current, false));
             Click("Restore", () => Inspect(current));
             Click("Continue", () => Proceed(current));
-            Find<Button>("Sample").Visibility = Directory.Exists(sample) ? Visibility.Visible : Visibility.Collapsed;
-            Click("Sample", () => Identify(sample, false, true));
             query.TextChanged += (s,e) => Filter();
             foreach (var control in new[] { scope, engine, order }) control.SelectionChanged += (s,e) => Filter();
             note.TextChanged += (s,e) => Changed();
