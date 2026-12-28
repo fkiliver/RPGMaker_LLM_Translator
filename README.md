@@ -1,10 +1,12 @@
-# RPGMaker LLM Translator
+# Sakura Studio
 
-翻译 RPG Maker 游戏中的日文对白。从 MV / MZ 标准 JSON 提取文本、复用 MTool 旧译、分析角色和剧情，校对后导出补丁。也可直接打开 MTool JSON，或为 Translator++ 提供本地翻译服务。
+翻译 **RPG Maker** 游戏中的日文对白。Sakura Studio 可以从 MV / MZ 标准 JSON 提取文本、复用 MTool 旧译、分析角色和剧情，校对后导出补丁。也可直接打开 MTool JSON，或为 Translator++ 提供本地翻译服务。
 
-**[下载游戏翻译助手 v0.10.1 · Windows x64 完整包](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.1/SakuraStudio-v0.10.1-win-x64.zip)**　·　[单文件 EXE](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.1/SakuraStudio-v0.10.1-win-x64.exe)　·　[Release 与校验值](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/tag/v0.10.1)　·　[Wiki 教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki)
+**[下载 Sakura Studio v0.10.2 · Windows x64 完整包](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.2/SakuraStudio-v0.10.2-win-x64.zip)**　·　[单文件 EXE](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.2/SakuraStudio-v0.10.2-win-x64.exe)　·　[Release 与校验值](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/tag/v0.10.2)　·　[Wiki 教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki)
 
-两个仓库提供同一款桌面程序，下载一份即可。完整解压到新目录，双击 **游戏翻译助手.exe**。保留 `packages` 可离线安装随包提供的 Unity 依赖。模型服务需另备。升级前请备份原工程、词表和译文。
+两个仓库提供同一款桌面程序，下载一份即可。将完整包解压到新目录，双击 **Sakura Studio.exe**。保留同级的 `packages` 文件夹可离线安装 Unity 依赖。模型服务需另备。升级前请备份原工程、词表和译文。
+
+升级时请将旧快捷方式指向新目录中的 **Sakura Studio.exe**。工程库和默认模型预设仍从原位置读取。
 
 ## 使用智能助手
 
@@ -52,9 +54,11 @@
 
 工作台默认使用 Chat Completions。上游支持 [Responses](https://developers.openai.com/api/docs/guides/migrate-to-responses) 时，可切换协议并核对 `/v1/responses`。两者均为非流式。Responses 请求设置 `store=false`，只携带本地选择的上下文，不发送温度、Top P 和频率惩罚。输出上限包含推理用量。未完成、工具调用、拒绝和含思考标签的响应会被拦截。远程服务实际如何处理数据请核对其说明。
 
-使用 **导入预设** 读取旧版 `model-profile.json`。Sakura 14B 快捷设置使用 Chat Completions、`sakura-14b-qwen3-v2.0beta1`、温度 0.1 和 Top P 0.3。切换工程时，当前窗口沿用同一模型连接。词表和翻译策略按工程保存。
+在 **模型接口 → 更多 → 填入 Sakura 14B 参数** 中可快速设置 Chat Completions、`sakura-14b-qwen3-v2.0beta1`、温度 0.1 和 Top P 0.3。切换工程时，当前窗口沿用同一模型连接。词表和翻译策略按工程保存。
 
-在 **模型接口** 展开 **与 SakuraTranslator 共用模型预设**，可导入或导出 `model-profile.json`。有自定义采样值时导出 v2 格式。要和 [SakuraTranslator v0.6.0](https://github.com/fkiliver/SakuraTranslator/releases/tag/v0.6.0) 共用，请将温度和 Top P 都留空以导出 v1。导入时确认服务地址，按需重新填入密钥，点 **应用并返回**。自定义网关路径或带查询参数的地址需手填。
+通过 **导入预设** 读取 v1 或 v2 格式的模型预设，包括旧版 `model-profile.json`。确认服务地址，按需重新填写临时密钥，测试通过后点 **保存为默认**。**更多 → 导出预设** 生成 v2 格式的 JSON，不含密钥。仅标准 `/v1` 接口可保存为预设。自定义网关路径可在当前会话中手动设置。
+
+如果还在使用 [SakuraTranslator v0.6.0](https://github.com/fkiliver/SakuraTranslator/releases/tag/v0.6.0)，请保留原来的 v1 预设。该版配置器不能导入 Sakura Studio 导出的 v2 文件。
 
 | 模型 | MTool 的 `model_type` / `model_version` | Translator++ 的 `LLM_PROMPT` |
 | --- | --- | --- |
@@ -66,13 +70,13 @@
 
 ## 手动启动
 
-需要从源码运行时，先[下载配套双仓源码](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.1/SakuraStudio-v0.10.1-source.zip)并解压。保留 `RPGMaker_LLM_Translator` 和 `SakuraTranslator` 两个相邻目录，双击其中任一 `start.cmd`。首次运行需要 Python 3.12 或 uv。若只取得 GitHub 自动生成的单仓源码包，另取 [SakuraTranslator v0.10.1](https://github.com/fkiliver/SakuraTranslator/tree/v0.10.1) 并按上述名称并排放置。
+需要从源码运行时，先[下载配套双仓源码](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.2/SakuraStudio-v0.10.2-source.zip)并解压。保留 `RPGMaker_LLM_Translator` 和 `SakuraTranslator` 两个相邻目录，双击其中任一 `start.cmd`。首次运行需要 Python 3.12 或 uv。若只取得 GitHub 自动生成的单仓源码包，另取 [SakuraTranslator v0.10.2](https://github.com/fkiliver/SakuraTranslator/tree/v0.10.2) 并按上述名称并排放置。
 
 [桌面构建与测试](docs/studio.md#从源码运行与构建)包含插件构建、运行依赖、离线包校验和 `--verify-bridge` 自检。维护旧版网页工作台可单独运行 `start-web.cmd`。
 
 ## MTool 命令行
 
-[下载 main.exe](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.1/main.exe)。需要批处理时可单独使用。运行 `.\main.exe --help` 可查看帮助，不会开始翻译。
+[下载 main.exe](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.2/main.exe)。需要批处理时可单独使用。运行 `.\main.exe --help` 可查看帮助，不会开始翻译。
 
 1. 将 `main.exe`、`ManualTransFile.json` 的副本和下方的 `config.json` 放在同一个任务目录。按实际的模型服务修改 `endpoint` 和 `model`。
 2. 在该目录打开 PowerShell，运行 `.\main.exe`。程序按**当前工作目录**查找配置和相对路径。使用源码时，也可以把两个 JSON 放到 `Mtool` 目录，安装 [Mtool/requirements.txt](Mtool/requirements.txt) 后，在该目录运行 `python main.py`。

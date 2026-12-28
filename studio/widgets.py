@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import APP_NAME, VERSION
 from .icons import ART, INK, MARK, VIOLET, icon
 
 STRETCH = QHeaderView.Stretch
@@ -38,7 +39,8 @@ HORIZONTAL = Qt.Horizontal
 
 def style(app):
     app.setStyle("Fusion")
-    app.setApplicationName("游戏翻译助手")
+    app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(VERSION)
     app.setOrganizationName("SakuraRPGTools")
     app.setWindowIcon(QIcon(str(MARK)))
     app.setFont(QFont("Microsoft YaHei UI", 10))

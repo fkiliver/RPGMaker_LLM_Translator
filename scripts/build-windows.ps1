@@ -2,7 +2,7 @@ param(
     [string]$Python = "python",
     [string]$Output = (Join-Path $PSScriptRoot "..\dist"),
     [ValidatePattern('^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$')]
-    [string]$Version = "0.10.1",
+    [string]$Version = "0.10.2",
     [switch]$CliOnly
 )
 

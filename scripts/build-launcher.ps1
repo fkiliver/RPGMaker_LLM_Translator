@@ -25,8 +25,7 @@ $identity = @{
     unity = Get-ToolIdentity 'SakuraTranslator' 'SakuraTranslator-Assistant-v*-win-x64.exe'
 }
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('game-tools-' + [guid]::NewGuid().ToString('N') + '.json')
-# Keep this script compatible with Windows PowerShell's default ANSI script decoding.
-$name = -join ([char[]]@(0x6E38,0x620F,0x7FFB,0x8BD1,0x52A9,0x624B))
+$name = 'Sakura Studio'
 $output = Join-Path $bundlePath "$name.exe"
 if ($Verify) { $output = Join-Path $bundlePath 'LauncherTests.exe' }
 if (Test-Path -LiteralPath $output) { throw "Output exists. Use a new directory." }

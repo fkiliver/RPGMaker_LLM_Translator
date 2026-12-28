@@ -1,13 +1,13 @@
 # Translator++ 工作流
 
-在 Translator++ 提取文本和回注译文，用[游戏翻译助手 v0.10.1](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.1/SakuraStudio-v0.10.1-win-x64.zip)处理上文、术语和控制符。工作台内置连接服务，无需另开命令行。[图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/Translator--部署流程)包含插件设置和回注步骤。
+在 Translator++ 提取文本和回注译文，用 [Sakura Studio v0.10.2](https://github.com/fkiliver/RPGMaker_LLM_Translator/releases/download/v0.10.2/SakuraStudio-v0.10.2-win-x64.zip) 处理上文、术语和控制符。工作台内置连接服务，无需另开命令行。[图文教程](https://github.com/fkiliver/RPGMaker_LLM_Translator/wiki/Translator--部署流程)包含插件设置和回注步骤。
 
 使用[智能助手](../docs/assistant.md)确认新词条或剧情记忆后，重启桥接服务，让下一次翻译读取新设置。
 
 ## 启动服务
 
 1. 关闭旧代理，备份 Translator++ 工程。新版无需导入旧版 `form.jsv`。
-2. 打开 **游戏翻译助手.exe → 模型接口**，配置上游模型，点 **测试翻译**。上游地址指向实际模型服务，请勿填入下方的本地地址。
+2. 双击解压目录中的 **Sakura Studio.exe**，在 **模型接口** 中配置上游模型，点 **测试翻译**。上游地址指向实际模型服务，请勿填入下方的本地地址。
 3. 如需使用工程词表，先打开对应游戏或翻译文件并调整 **术语表**、**翻译策略**。进入 **Translator++**，按需勾选 **使用当前工程的词表、剧情记忆和上文设置**。
 4. 点 **启动服务 → 复制地址**，粘贴到插件的 Target URL。默认地址为 `http://127.0.0.1:1500/v1/chat/completions`。窗口保持打开即可。
 5. 先试译几行包含换行、特殊符号和共享路径的文本。改动模型、词表或剧情记忆后，停止并重启服务以载入新设置。退出工作台时服务也会停止。

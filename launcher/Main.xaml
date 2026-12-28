@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="游戏翻译助手 · 工程库" Width="1260" Height="818" MinWidth="940" MinHeight="560"
+        Title="Sakura Studio · 工程库" Width="1260" Height="818" MinWidth="940" MinHeight="560"
         WindowStartupLocation="CenterScreen" Background="#F3F6FA" Foreground="#182C42"
         FontFamily="Microsoft YaHei UI" FontSize="13" UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Display" AllowDrop="True">
@@ -213,7 +213,7 @@
             <Path Stroke="#1D776F" StrokeThickness="2" Data="M16,17 H27 M16,21 H23"/>
           </Canvas>
           <StackPanel>
-            <TextBlock Text="游戏翻译助手" FontWeight="SemiBold" FontSize="14" Foreground="White"/>
+            <TextBlock Text="Sakura Studio" FontFamily="Segoe UI" FontWeight="SemiBold" FontSize="14" Foreground="White"/>
             <TextBlock Text="本机工作区" FontSize="11" Foreground="#B1C1D4" Margin="0,3,0,0"/>
           </StackPanel>
         </StackPanel>
