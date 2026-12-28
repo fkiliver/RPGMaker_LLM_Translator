@@ -655,7 +655,7 @@ namespace GameTranslation
                 launcher.Ui.ContentRendered += (s,e) => { if (!launcher.timer.IsEnabled) launcher.Start(args); };
                 app.Run(launcher.Ui);
             } catch (Exception) {
-                MessageBox.Show("无法初始化入口。请在解压后的目录中单独打开 RPG Maker 工作台或 Unity 助手。", "游戏翻译助手");
+                MessageBox.Show("无法初始化入口。请在解压后的目录中单独打开 RPG Maker 工作台或 Unity 助手。", "Sakura Studio");
             }
         }
     }

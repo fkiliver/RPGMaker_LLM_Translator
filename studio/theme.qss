@@ -16,8 +16,7 @@ QLabel#warning { color: #9b5618; background: #fff5df; padding: 9px; border-radiu
 QLabel#note { color: #4f46ae; background: #f0efff; padding: 10px; border-radius: 7px; font-size: 12px; }
 QLabel#tag { font-size: 12px; font-weight: 600; color: #596981; background: #eef2f8; padding: 4px 8px; border-radius: 5px; }
 QFrame#side { background: #181c33; }
-QLabel#brand { font-size: 17px; font-weight: 700; color: #ffffff; }
-QLabel#subtitle { font-family: "Segoe UI"; font-weight: 600; font-size: 10px; letter-spacing: 1.7px; color: #b0b3d1; }
+QLabel#brand { font-family: "Segoe UI"; font-size: 18px; font-weight: 600; color: #ffffff; }
 QLabel#navLabel { color: #939bbc; font-size: 11px; font-weight: 600; }
 QFrame#separator { background: #e6e9f0; border: 0; }
 QFrame#sideLine { background: #2d314b; border: 0; }

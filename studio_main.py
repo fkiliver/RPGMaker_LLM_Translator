@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import sys
 
+from studio import APP_NAME
+
 
 def locate_core():
     if not getattr(sys, "frozen", False):
@@ -57,7 +59,7 @@ def main():
             return 1
         QMessageBox.critical(
             None,
-            "游戏翻译助手",
+            APP_NAME,
             str(exc) if isinstance(exc, RuntimeError) else "桌面组件未能加载，请检查安装包完整性。",
         )
         return 1

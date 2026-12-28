@@ -9,7 +9,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QMainWindow, QMessageBox, QStackedWidget, QWidget
 
 
-from . import VERSION
+from . import APP_NAME, VERSION
 from .activity import ActivityPage, InspectPage
 from .assistant_page import AssistantPage
 from .bridge_page import BridgePage
@@ -45,7 +45,7 @@ class Studio(QMainWindow, Operations):
 
     def __init__(self, *, bundle=None):
         super().__init__()
-        self.setWindowTitle("游戏翻译助手")
+        self.setWindowTitle(APP_NAME)
         self.setMinimumSize(974, 603)
         self.resize(1330, 820)
         self.setAcceptDrops(True)
@@ -134,9 +134,7 @@ class Studio(QMainWindow, Operations):
         mark = label()
         mark.setFixedSize(35, 35)
         mark.setPixmap(self.windowIcon().pixmap(QSize(35, 35), self.devicePixelRatioF()))
-        brand = box(gap=0)
-        brand.addWidget(label("游戏翻译助手", "brand"))
-        brand.addWidget(label("SAKURA STUDIO", "subtitle"))
+        brand = label(APP_NAME, "brand")
         lay.addLayout(row(mark, brand, gap=10, margins=(17, 21, 10, 22)))
         lay.addWidget(divider(True))
         self.nav = {}
@@ -208,7 +206,7 @@ class Studio(QMainWindow, Operations):
     def help_box(self):
         QMessageBox.information(
             self,
-            "游戏翻译助手  " + VERSION,
+            f"{APP_NAME}  {VERSION}",
             "扫描游戏库或拖入目录，双击打开工程。模型设置统一在「模型接口」中修改。\n\n"
             "RPG Maker    提取文本，翻译、校对后另存补丁。\n"
             "Unity    检查运行环境，确认安装后运行游戏，回来刷新缓存。\n\n"

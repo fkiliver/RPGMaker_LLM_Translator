@@ -9,10 +9,12 @@ from unittest.mock import patch
 from support import Isolated, put, unity
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFontInfo
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from Mtool import projects
+from studio import APP_NAME, VERSION
 from studio.connection import Connection
 from studio.documents import json_bytes
 from studio.widgets import style
@@ -39,6 +41,24 @@ class NativeWorkflow(Isolated):
         self.app.processEvents()
         w.models.set_connection(Connection(model="local-test"))
         self.enterContext(patch.object(w, "confirm", return_value=True))
+
+    def test_product_name_is_consistent_and_fits_the_sidebar(self):
+        self.assertEqual(APP_NAME, "Sakura Studio")
+        self.assertEqual(self.app.applicationName(), APP_NAME)
+        self.assertEqual(self.app.applicationDisplayName(), APP_NAME)
+        self.assertEqual(self.w.windowTitle(), APP_NAME)
+        self.w.resize(self.w.minimumSize())
+        self.app.processEvents()
+        labels = self.w.sidebar.findChildren(QLabel)
+        self.assertEqual([v.text() for v in labels if v.text().casefold() == APP_NAME.casefold()], [APP_NAME])
+        brand = self.w.sidebar.findChild(QLabel, "brand")
+        self.assertEqual(brand.text(), APP_NAME)
+        # Qt's offscreen backend can return synthetic square glyphs without a font database.
+        if QFontInfo(brand.font()).family() == "Segoe UI":
+            self.assertGreaterEqual(brand.contentsRect().width(), brand.fontMetrics().horizontalAdvance(APP_NAME))
+        with patch("studio.window.QMessageBox.information") as help_dialog:
+            self.w.help_box()
+        self.assertEqual(help_dialog.call_args.args[1], f"{APP_NAME}  {VERSION}")
 
     def finish(self):
         w = self.w

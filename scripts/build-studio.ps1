@@ -13,7 +13,7 @@ $UnityRoot = (Resolve-Path -LiteralPath $UnityRoot).Path
 $Output = [IO.Path]::GetFullPath($Output)
 # PowerShell may find both the active interpreter and the Windows Store alias.
 $Python = (Get-Command -Name $Python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-$name = -join ([char[]]@(0x6E38,0x620F,0x7FFB,0x8BD1,0x52A9,0x624B))
+$name = 'Sakura Studio'
 $file = Join-Path $Output "$name.exe"
 if (Test-Path -LiteralPath $file) { throw "Select a new output directory." }
 if (!(Test-Path -LiteralPath (Join-Path $UnityRoot "desktop\policy.py"))) { throw "Missing Unity desktop core." }
@@ -23,7 +23,7 @@ $previous = $env:SAKURA_TRANSLATOR_ROOT
 $env:SAKURA_TRANSLATOR_ROOT = $UnityRoot
 Push-Location $root
 try {
-    $version = & $Python -c "import sys,PyInstaller,PySide6.QtSvg,requests,httpx,pydantic,tqdm,studio; assert sys.platform=='win32' and sys.maxsize>2**32; print(studio.VERSION)"
+    $version = & $Python -c "import sys,PyInstaller,PySide6.QtSvg,requests,httpx,pydantic,tqdm,studio; assert sys.platform=='win32' and sys.maxsize>2**32; assert studio.APP_NAME==sys.argv[1]; print(studio.VERSION)" $name
     if ($LASTEXITCODE -or $version -notmatch '^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$') { throw "Check studio dependencies." }
     $numeric = ($version.Split("-")[0] -replace "\.", ",") + ",0"
     $metadata = Join-Path $work "version.txt"
@@ -35,9 +35,10 @@ VSVersionInfo(
   ffi=FixedFileInfo(filevers=($numeric),prodvers=($numeric),mask=0x3f,flags=0,OS=0x40004,fileType=1,subtype=0,date=(0,0)),
   kids=[
     StringFileInfo([StringTable('040904B0', [
-      StringStruct('FileDescription', 'Game Translation Studio'),
+      StringStruct('FileDescription', '$name'),
       StringStruct('FileVersion', '$version'),
-      StringStruct('ProductName', 'Sakura Studio'),
+      StringStruct('OriginalFilename', '$name.exe'),
+      StringStruct('ProductName', '$name'),
       StringStruct('ProductVersion', '$version')
     ])]),
     VarFileInfo([VarStruct('Translation',[1033,1200])])
